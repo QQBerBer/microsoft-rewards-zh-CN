@@ -1,5 +1,7 @@
 # Microsoft Rewards Script Control API
 
+> 中文说明：这份文件是控制接口的详细接口参考，正文保留英文原文以便与接口字段、参数名对照。日常部署和使用请看仓库根目录的 `README.md`，以及上一级 `../README.md` 的「控制接口与面板」一节。启用控制接口只需在 `.env` 中设置 `API_MODE=true` 和 `API_TOKEN=<长随机令牌>`；其余 `API_ALLOW_*` 开关按需开启。
+
 A small, dependency-free HTTP API that lets a dashboard or another local tool
 control and observe the Microsoft Rewards Script.
 

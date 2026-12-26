@@ -3,62 +3,56 @@
 [![Docker](https://img.shields.io/badge/Docker-GHCR-blue?style=for-the-badge&logo=docker)](https://github.com/TheNetsky/Microsoft-Rewards-Script/pkgs/container/microsoft-rewards-script)
 
 > [!TIP]
-> This version supports the **new, modern Bing Rewards dashboard only** - it does **not** support the legacy dashboard.
-> If your account still uses the old dashboard, use the [v3 branch](https://github.com/TheNetsky/Microsoft-Rewards-Script/tree/v3) and v3.x releases instead!
+> 本版本**只支持新版 Bing 奖励面板**，**不支持**旧版面板。
+> 如果你的账号仍在使用旧版面板，请改用 [v3 分支](https://github.com/TheNetsky/Microsoft-Rewards-Script/tree/v3) 和 v3.x 版本。
 >
-> Use at your own risk - some features may not work as expected.
+> 使用风险自负，部分功能可能无法按预期工作。
+
+> 说明：这份文件是脚本部分的使用说明（根据上游原版文档翻译）。想把脚本和控制面板一起部署，请看仓库根目录的 `README.md` 与 `docker-compose.yml`。
 
 ---
 
-## Table of Contents
+## 目录
 
-- [Table of Contents](#table-of-contents)
-- [Quick Setup](#quick-setup)
-    - [Bare metal](#bare-metal)
-        - [Get the script](#get-the-script)
-- [Account Setup](#account-setup)
-- [Config Setup](#config-setup)
-    - [Build and run the script (bare metal version)](#build-and-run-the-script-bare-metal-version)
-- [Docker](#docker)
-- [Control API and Dashboard](#control-api-and-dashboard)
-- [Nix Setup](#nix-setup)
-- [Configuration Options](#configuration-options)
-    - [Core](#core)
-    - [Workers](#workers)
-    - [Activities](#activities)
-    - [Search Settings](#search-settings)
-        - [Query sources](#query-sources)
-    - [Experimental](#experimental)
-        - [Activity source layout](#activity-source-layout)
-    - [Logging](#logging)
-    - [Proxy](#proxy)
-    - [Webhooks](#webhooks)
-- [Troubleshooting](#troubleshooting)
-    - [Manual login](#manual-login)
-    - [Session management](#session-management)
-- [Disclaimer](#disclaimer)
+- 快速设置（本机运行）
+- 账号设置
+- 配置设置
+- Docker
+- 控制接口与面板
+- Nix 设置
+- 配置选项
+    - 核心
+    - 执行任务
+    - 活动
+    - 搜索设置（含查询来源）
+    - 实验性功能（含活动源码目录结构）
+    - 日志
+    - 代理
+    - 网页推送通知
+- 故障排查（手动登录、会话管理）
+- 免责声明
 
 ---
 
-## Quick Setup
+## 快速设置
 
-### Bare metal
+### 本机运行
 
-**Requirements:** Node.js >= 24 and Git  
-Works on Windows, Linux, macOS, and WSL.
+**环境要求：** Node.js 24 及以上，以及 Git。
+支持 Windows、Linux、macOS 和 WSL。
 
-#### Get the script
+#### 获取脚本
 
 ```bash
 git clone https://github.com/TheNetsky/Microsoft-Rewards-Script.git
 cd Microsoft-Rewards-Script
 ```
 
-Or, download the latest release ZIP and extract it.
+或者下载最新发布的压缩包并解压。
 
-## Account Setup
+## 账号设置
 
-- Copy and rename [`env.example`](env.example) to `.env` and add your account credentials:
+- 把 [`env.example`](env.example) 复制并改名为 `.env`，填入账号信息：
 
 ```env
 ACCOUNT_1_EMAIL=email@example.com
@@ -66,30 +60,30 @@ ACCOUNT_1_EMAIL=email@example.com
 ```
 
 > [!NOTE]
-> `ACCOUNT_N_PASSWORD` is optional. Set it when password sign-in should be available; leave it unset for passwordless/Authenticator-only accounts.
+> `ACCOUNT_N_PASSWORD` 是可选的。需要密码登录时填写；只使用免密码或验证器登录的账号可以不填。
 >
-> Add one `ACCOUNT_N_*` block per account. Account slots do not need to be contiguous: `ACCOUNT_2` or `ACCOUNT_4` can be configured even when earlier slots are missing. Accounts run in ascending slot order. Optional per-account fields cover recovery email, locale, language, proxy, and fingerprint persistence - see [`env.example`](env.example) for all of them.
+> 每个账号添加一组 `ACCOUNT_N_*`，序号不必连续：前面的序号没用到，也可以直接配置 `ACCOUNT_2` 或 `ACCOUNT_4`。账号按序号从小到大依次运行。每个账号的可选字段还包括恢复邮箱、地区、语言、代理、指纹保存等，完整列表见 [`env.example`](env.example)。
 
-`ACCOUNT_N_LANG_CODE` accepts a BCP 47 language tag such as `nl`, `it`, or `pt-BR`. `ACCOUNT_N_GEO_LOCALE` accepts a two-letter country code or defaults to `auto`. The selected language and country are applied consistently to browser fingerprints, `Accept-Language`, Microsoft Rewards app headers, and market-specific requests. In `auto` mode, the country reported by the Microsoft profile is cached after the first successful dashboard request; changing either locale setting automatically replaces an incompatible saved fingerprint.
+`ACCOUNT_N_LANG_CODE` 接受 BCP 47 语言代码，例如 `nl`、`it` 或 `pt-BR`。`ACCOUNT_N_GEO_LOCALE` 接受两位国家代码，默认是 `auto`。所选语言和国家会统一应用到浏览器指纹、`Accept-Language`、微软奖励应用请求头和按市场区分的请求上。`auto` 模式下，首次成功获取面板数据后会缓存微软档案里报告的国家；修改任一地区或语言设置时，会自动替换不匹配的已保存指纹。
 
 > [!TIP]
-> For 2FA accounts, set `ACCOUNT_N_TOTP_SECRET` and the script will generate and enter the 6-digit code automatically. To get the secret: in your Microsoft Security settings open 'Manage how you sign in', add an Authenticator app, and when the QR code appears choose 'enter code manually' - use that code as the value in your `.env`.
+> 两步验证账号可以设置 `ACCOUNT_N_TOTP_SECRET`，脚本会自动生成并填写 6 位验证码。获取密钥的方法：在微软安全设置里打开「管理登录方式」，添加身份验证器应用，出现二维码时选择「手动输入代码」，把那串代码填到 `.env` 里。
 
 > [!WARNING]
-> You must rebuild your script after making any changes to the `.env`.
+> 修改 `.env` 后必须重新构建脚本。
 
-## Config Setup
+## 配置设置
 
 > [!WARNING]
-> Do **not** skip this step if you are running the script bare metal.
+> 如果是本机直接运行脚本，**不要**跳过这一步。
 
-- **Bare metal:** Copy or rename `config.example.json` to `config.json` (in the project root) and customize your preferences.
-- **Docker:** A valid `config.json` is automatically created on first run and saved locally to `./config/`. You can optionally manually create a `config.json` (e.g., if you need to specify regex values) using the provided `config.example.json`
+- **本机运行：** 把 `config.example.json` 复制或改名为 `config.json`（放在项目根目录），按自己的需要修改。
+- **Docker：** 首次运行时会自动生成一份有效的 `config.json` 并保存到本地 `./config/`。也可以参考 `config.example.json` 手动创建 `config.json`（例如需要填写正则表达式时）。
 
 > [!CAUTION]
-> Prior versions of accounts.json and config.json are not compatible with current release.
+> 旧版本的 `accounts.json` 和 `config.json` 与当前版本不兼容。
 
-### Build and run the script (bare metal version)
+### 构建并运行脚本（本机版）
 
 ```bash
 npm run pre-build
@@ -99,62 +93,53 @@ npm run start
 
 ## Docker
 
-- Copy the sample [`compose.yaml`](compose.yaml)
-- Copy and rename [`env.example`](env.example) to `.env` and add your account credentials:
+- 复制示例 [`compose.yaml`](compose.yaml)
+- 把 [`env.example`](env.example) 复制并改名为 `.env`，填入账号信息：
 
 ```env
 ACCOUNT_1_EMAIL=email@example.com
 # ACCOUNT_1_PASSWORD=your_password
 ```
 
-`ACCOUNT_N_PASSWORD` is optional; omit it for passwordless/Authenticator-only accounts.
+`ACCOUNT_N_PASSWORD` 是可选的，免密码或验证器登录的账号可以不填。
 
-- Review `compose.yaml` to adjust scheduling, timezone, and config options.
+- 按需要调整 `compose.yaml` 里的定时、时区和配置项。
 
 > [!NOTE]
-> A valid `config.json` is auto-generated on first run using default values, and saved locally to `./config/`.
-> Optionally, use `CONFIG_*` variables in the `environment:` section of the `compose.yaml` to customise your options (e.g., clusters, webhook, etc.).
-> A full list of available options are in the [table below](#configuration-options).
-> `CONFIG_*` variables are applied on every startup and always take precedence over `./config/config.json`.
+> 首次运行时会用默认值自动生成一份有效的 `config.json`，并保存到本地 `./config/`。
+> 也可以在 `compose.yaml` 的 `environment:` 里用 `CONFIG_*` 变量自定义选项（例如并发组数、推送通知等）。
+> 所有可用选项见下方[配置选项](#配置选项)的表格。
+> `CONFIG_*` 变量每次启动都会生效，并且始终优先于 `./config/config.json`。
 
 > [!TIP]
-> If a new image adds config options you're missing, a warning will appear in the container logs.
-> To update, delete `./config/config.json` and restart - a fresh one will be generated from the latest example, with your `compose.yaml` overrides re-applied.
+> 如果新镜像增加了配置项而你的配置里没有，容器日志会出现警告。
+> 更新方法：删除 `./config/config.json` 后重启，会自动按最新示例重新生成，并重新应用 `compose.yaml` 里的覆盖项。
 
-- Start the container: `docker compose up -d`
+- 启动容器：`docker compose up -d`
 
 > [!TIP]
-> Monitor logs with `docker logs microsoft-rewards-script`, useful for viewing passwordless login codes or diagnosing issues.
-> You can also enable a webhook in `compose.yaml` for notifications.
+> 用 `docker logs microsoft-rewards-script` 查看日志，适合查看免密登录码或排查问题。
+> 也可以在 `compose.yaml` 里启用网页推送通知。
 
 ---
 
-## Control API and Dashboard
+## 控制接口与面板
 
-The optional Control API lets a local dashboard or another trusted tool monitor
-and control the script over HTTP. See the [complete Control API
-documentation](scripts/api/README.md) for setup, authentication, every endpoint,
-request fields, response examples, and security guidance.
+可选的控制接口让本地面板或其他受信任的工具通过 HTTP 监控并控制脚本。完整的控制接口文档（安装、认证、所有接口、请求字段、响应示例和安全建议）见 [控制接口文档](scripts/api/README.md)。
 
-Common uses include:
+常见用法：
 
-- checking API health and the current run state with `GET /health` and
-  `GET /status`;
-- reading live points, logs, errors, account summaries, run history, and error
-  diagnostics;
-- listing safe stored-session metadata and deleting the mobile/desktop sessions
-  for one account;
-- starting all accounts with `POST /start` and an empty JSON body;
-- running only one account with `POST /start` and `{"accountIndex":2}`;
-- running all accounts except selected slots with `POST /start` and
-  `{"excludedAccountIndexes":[2,4]}`;
-- stopping or restarting a run with `POST /stop` or `POST /restart`;
-- streaming live logs and status updates from `GET /events` using
-  Server-Sent Events (SSE);
-- reading the active configuration and schedule, with config and schedule
-  changes available only when their explicit `API_ALLOW_*` options are enabled.
+- 用 `GET /health` 和 `GET /status` 检查接口健康状态与当前运行状态；
+- 读取实时积分、日志、错误、账号摘要、运行历史和错误诊断信息；
+- 列出安全的会话元数据，删除某个账号的移动端/桌面端会话；
+- 用 `POST /start` 加一个空的 JSON 请求体启动全部账号；
+- 用 `POST /start` 加 `{"accountIndex":2}` 只运行一个账号；
+- 用 `POST /start` 加 `{"excludedAccountIndexes":[2,4]}` 运行除指定序号外的全部账号；
+- 用 `POST /stop` 或 `POST /restart` 停止或重启运行；
+- 用 `GET /events` 通过服务器推送事件（SSE）实时接收日志和状态更新；
+- 读取当前配置和定时计划；只有显式开启了对应的 `API_ALLOW_*` 选项后，才能修改配置和定时。
 
-For example, start only `ACCOUNT_2` with cURL:
+例如，用 cURL 只启动 `ACCOUNT_2`：
 
 ```bash
 curl --request POST \
@@ -164,119 +149,117 @@ curl --request POST \
   --data '{"accountIndex":2}'
 ```
 
-For a ready-made web interface, use the supported and endorsed
-[Rewards Dashboard](https://github.com/mgrimace/rewards-dashboard). It connects
-to this Control API to manage runs, accounts, schedules, logs, points, and
-related script settings.
+如果想要现成的网页界面，可以使用 [Rewards Dashboard](https://github.com/mgrimace/rewards-dashboard)：它连接本控制接口，用来管理运行、账号、定时计划、日志、积分和相关脚本设置。
 
 ---
 
-## Nix Setup
+## Nix 设置
 
-If using Nix: `bash scripts/nix/run.sh`
+如果使用 Nix：`bash scripts/nix/run.sh`
 
 ---
 
-## Configuration Options
+## 配置选项
 
-Edit `config.json` to customize behavior, or set `CONFIG_*` environment variables in `compose.yaml` (Docker). Below are all currently available options.
+修改 `config.json` 可以调整行为；用 Docker 时也可以在 `compose.yaml` 里设置 `CONFIG_*` 环境变量。下面是目前所有可用选项。
 
 > [!WARNING]
-> Rebuild the script (bare metal), or recreate the container (Docker) after all config changes.
+> 修改完配置后，本机运行需要重新构建脚本，Docker 需要重新创建容器。
 
-### Core
+### 核心
 
-| Setting                     | Type    | Default      | Description                                                        | Docker environment variable           |
-| --------------------------- | ------- | ------------ | ------------------------------------------------------------------ | ------------------------------------- |
-| `sessionPath`               | string  | `"sessions"` | Directory to store browser sessions                                |                                       |
-| `headless`                  | boolean | `false`      | Run browser invisibly                                              | Always `true` in Docker               |
-| `clusters`                  | number  | `1`          | Number of concurrent account clusters                              | `CONFIG_CLUSTERS`                     |
-| `errorDiagnostics`          | boolean | `false`      | Save error and unknown-login page diagnostics under `diagnostics/` | `CONFIG_ERROR_DIAGNOSTICS`            |
-| `ensureStreakProtection`    | boolean | `true`       | Ensure streak protection is enabled                                | `CONFIG_ENSURE_STREAK_PROTECTION`     |
-| `autoClaimPunchcardRewards` | boolean | `false`      | Auto-claim completed punchcard rewards                             | `CONFIG_AUTO_CLAIM_PUNCHCARD_REWARDS` |
-| `contintueOnBotWarning`     | boolean | `false`      | Continue despite the Microsoft bot-score warning (not recommended) | `CONFIG_CONTINTUE_ON_BOT_WARNING`     |
-| `skipNonPointTasks`         | boolean | `true`       | Skip tasks that award no points                                    | `CONFIG_SKIP_NON_POINT_TASKS`         |
-| `accountDelay.min`          | string  | `"1min"`     | Minimum delay before starting the next configured account          | `CONFIG_ACCOUNT_DELAY_MIN`            |
-| `accountDelay.max`          | string  | `"3min"`     | Maximum delay before starting the next configured account          | `CONFIG_ACCOUNT_DELAY_MAX`            |
-| `searchOnBingLocalQueries`  | boolean | `false`      | Use the local query list for ExploreOnBing                         | `CONFIG_SEARCH_ON_BING_LOCAL`         |
-| `globalTimeout`             | string  | `"30sec"`    | Timeout for all actions                                            | `CONFIG_GLOBAL_TIMEOUT`               |
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `sessionPath` | 字符串 | `"sessions"` | 保存浏览器会话的目录 | |
+| `headless` | 布尔值 | `false` | 不显示浏览器窗口运行 | Docker 中始终为 `true` |
+| `clusters` | 数字 | `1` | 并发处理的账号组数量 | `CONFIG_CLUSTERS` |
+| `errorDiagnostics` | 布尔值 | `false` | 把错误和未知登录页面的诊断信息保存到 `diagnostics/` | `CONFIG_ERROR_DIAGNOSTICS` |
+| `ensureStreakProtection` | 布尔值 | `true` | 确保连续记录保护已开启 | `CONFIG_ENSURE_STREAK_PROTECTION` |
+| `autoClaimPunchcardRewards` | 布尔值 | `false` | 自动领取已完成的打卡奖励 | `CONFIG_AUTO_CLAIM_PUNCHCARD_REWARDS` |
+| `contintueOnBotWarning` | 布尔值 | `false` | 收到微软机器人评分警告后仍继续（不推荐） | `CONFIG_CONTINTUE_ON_BOT_WARNING` |
+| `skipNonPointTasks` | 布尔值 | `true` | 跳过不奖励积分的任务 | `CONFIG_SKIP_NON_POINT_TASKS` |
+| `accountDelay.min` | 字符串 | `"1min"` | 开始下一个账号前的最短延迟 | `CONFIG_ACCOUNT_DELAY_MIN` |
+| `accountDelay.max` | 字符串 | `"3min"` | 开始下一个账号前的最长延迟 | `CONFIG_ACCOUNT_DELAY_MAX` |
+| `searchOnBingLocalQueries` | 布尔值 | `false` | 探索必应（ExploreOnBing）使用本地查询列表 | `CONFIG_SEARCH_ON_BING_LOCAL` |
+| `globalTimeout` | 字符串 | `"30sec"` | 所有操作的超时时间 | `CONFIG_GLOBAL_TIMEOUT` |
 
-### Workers
+### 执行任务
 
-| Setting                        | Type    | Default | Description                                                                | Docker environment variable          |
-| ------------------------------ | ------- | ------- | -------------------------------------------------------------------------- | ------------------------------------ |
-| `workers.doDailySet`           | boolean | `true`  | Complete daily set                                                         | `CONFIG_WORKER_DAILY_SET`            |
-| `workers.doClaimBonusPoints`   | boolean | `true`  | Claim bonus points                                                         | `CONFIG_WORKER_CLAIM_BONUS_POINTS`   |
-| `workers.doMorePromotions`     | boolean | `true`  | Complete "more activities"                                                 | `CONFIG_WORKER_MORE_PROMOTIONS`      |
-| `workers.doPunchCards`         | boolean | `true`  | Complete punchcards                                                        | `CONFIG_WORKER_PUNCH_CARDS`          |
-| `workers.doAppPromotions`      | boolean | `true`  | Complete app promotions                                                    | `CONFIG_WORKER_APP_PROMOTIONS`       |
-| `workers.doDesktopSearch`      | boolean | `true`  | Perform desktop searches                                                   | `CONFIG_WORKER_DESKTOP_SEARCH`       |
-| `workers.doMobileSearch`       | boolean | `true`  | Perform mobile searches                                                    | `CONFIG_WORKER_MOBILE_SEARCH`        |
-| `workers.doBonusSearches`      | boolean | `false` | Farm bonus searches beyond the cap                                         | `CONFIG_WORKER_BONUS_SEARCHES`       |
-| `workers.doDailyCheckIn`       | boolean | `true`  | Complete daily check-in                                                    | `CONFIG_WORKER_DAILY_CHECKIN`        |
-| `workers.doReadToEarn`         | boolean | `true`  | Complete Read-to-Earn                                                      | `CONFIG_WORKER_READ_TO_EARN`         |
-| `workers.doActivateSearchPerk` | boolean | `true`  | Activate the "search Nx more" perk when present (runs after the daily set) | `CONFIG_WORKER_ACTIVATE_SEARCH_PERK` |
-| `workers.doVisualSearch`       | boolean | `false` | Activate the visual-search streak and perform visual searches              | `CONFIG_WORKER_VISUAL_SEARCH`        |
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `workers.doDailySet` | 布尔值 | `true` | 完成每日任务 | `CONFIG_WORKER_DAILY_SET` |
+| `workers.doClaimBonusPoints` | 布尔值 | `true` | 领取奖励积分 | `CONFIG_WORKER_CLAIM_BONUS_POINTS` |
+| `workers.doMorePromotions` | 布尔值 | `true` | 完成「更多活动」 | `CONFIG_WORKER_MORE_PROMOTIONS` |
+| `workers.doPunchCards` | 布尔值 | `true` | 完成打卡任务 | `CONFIG_WORKER_PUNCH_CARDS` |
+| `workers.doAppPromotions` | 布尔值 | `true` | 完成应用推广 | `CONFIG_WORKER_APP_PROMOTIONS` |
+| `workers.doDesktopAppQuests` | 布尔值 | `true` | 完成桌面版奖励应用的每周专属任务（本仓库新增） | 无，直接改 `config.json` |
+| `workers.doDesktopSearch` | 布尔值 | `true` | 执行桌面搜索 | `CONFIG_WORKER_DESKTOP_SEARCH` |
+| `workers.doMobileSearch` | 布尔值 | `true` | 执行移动搜索 | `CONFIG_WORKER_MOBILE_SEARCH` |
+| `workers.doBonusSearches` | 布尔值 | `false` | 在达到上限后继续刷额外搜索 | `CONFIG_WORKER_BONUS_SEARCHES` |
+| `workers.doDailyCheckIn` | 布尔值 | `true` | 完成每日签到 | `CONFIG_WORKER_DAILY_CHECKIN` |
+| `workers.doReadToEarn` | 布尔值 | `true` | 完成「阅读赚积分」 | `CONFIG_WORKER_READ_TO_EARN` |
+| `workers.doActivateSearchPerk` | 布尔值 | `true` | 出现「再搜索 N 次」加成时激活（在每日任务后执行） | `CONFIG_WORKER_ACTIVATE_SEARCH_PERK` |
+| `workers.doVisualSearch` | 布尔值 | `false` | 激活视觉搜索连续记录并执行视觉搜索 | `CONFIG_WORKER_VISUAL_SEARCH` |
 
-### Activities
+### 活动
 
-| Setting                   | Type    | Default | Description                    | Docker environment variable      |
-| ------------------------- | ------- | ------- | ------------------------------ | -------------------------------- |
-| `activities.urlReward`    | boolean | `true`  | Complete URL reward activities | `CONFIG_ACTIVITY_URL_REWARD`     |
-| `activities.searchOnBing` | boolean | `true`  | Complete ExploreOnBing offers  | `CONFIG_ACTIVITY_SEARCH_ON_BING` |
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `activities.urlReward` | 布尔值 | `true` | 完成链接奖励活动 | `CONFIG_ACTIVITY_URL_REWARD` |
+| `activities.searchOnBing` | 布尔值 | `true` | 完成探索必应（ExploreOnBing）任务 | `CONFIG_ACTIVITY_SEARCH_ON_BING` |
 
-### Search Settings
+### 搜索设置
 
-| Setting                                | Type     | Default                             | Description                                               | Docker environment variable        |
-| -------------------------------------- | -------- | ----------------------------------- | --------------------------------------------------------- | ---------------------------------- |
-| `searchSettings.scrollRandomResults`   | boolean  | `false`                             | Scroll randomly on results                                | `CONFIG_SEARCH_SCROLL_RANDOM`      |
-| `searchSettings.clickRandomResults`    | boolean  | `false`                             | Click random links                                        | `CONFIG_SEARCH_CLICK_RANDOM`       |
-| `searchSettings.runOnZeroPoints`       | boolean  | `false`                             | Run searches even when no search points remain            | `CONFIG_SEARCH_RUN_ON_ZERO_POINTS` |
-| `searchSettings.maxBonusSearches`      | number   | `110`                               | Max bonus searches per run (when `doBonusSearches` is on) | `CONFIG_SEARCH_MAX_BONUS_SEARCHES` |
-| `searchSettings.parallelSearching`     | boolean  | `true`                              | Run searches in parallel                                  | `CONFIG_SEARCH_PARALLEL`           |
-| `searchSettings.clusterSearch`         | boolean  | `true`                              | Cluster each main topic with Bing suggestions             | `CONFIG_SEARCH_CLUSTER`            |
-| `searchSettings.queryEngines`          | string[] | see [Query sources](#query-sources) | Sources used to build the search query pool               | `CONFIG_SEARCH_QUERY_ENGINES` \*   |
-| `searchSettings.searchResultVisitTime` | string   | `"10sec"`                           | Time to spend on each search result                       | `CONFIG_SEARCH_VISIT_TIME`         |
-| `searchSettings.searchDelay.min`       | string   | `"30sec"`                           | Minimum delay between searches                            | `CONFIG_SEARCH_DELAY_MIN`          |
-| `searchSettings.searchDelay.max`       | string   | `"1min"`                            | Maximum delay between searches                            | `CONFIG_SEARCH_DELAY_MAX`          |
-| `searchSettings.readDelay.min`         | string   | `"30sec"`                           | Minimum delay for reading                                 | `CONFIG_SEARCH_READ_DELAY_MIN`     |
-| `searchSettings.readDelay.max`         | string   | `"1min"`                            | Maximum delay for reading                                 | `CONFIG_SEARCH_READ_DELAY_MAX`     |
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `searchSettings.scrollRandomResults` | 布尔值 | `false` | 在搜索结果页随机滚动 | `CONFIG_SEARCH_SCROLL_RANDOM` |
+| `searchSettings.clickRandomResults` | 布尔值 | `false` | 随机点击搜索结果链接 | `CONFIG_SEARCH_CLICK_RANDOM` |
+| `searchSettings.runOnZeroPoints` | 布尔值 | `false` | 即使没有剩余搜索积分也执行搜索 | `CONFIG_SEARCH_RUN_ON_ZERO_POINTS` |
+| `searchSettings.maxBonusSearches` | 数字 | `110` | 每次运行的最大额外搜索次数（开启 `doBonusSearches` 时生效） | `CONFIG_SEARCH_MAX_BONUS_SEARCHES` |
+| `searchSettings.parallelSearching` | 布尔值 | `true` | 并行执行搜索 | `CONFIG_SEARCH_PARALLEL` |
+| `searchSettings.clusterSearch` | 布尔值 | `true` | 将每个主题与必应建议词聚合搜索 | `CONFIG_SEARCH_CLUSTER` |
+| `searchSettings.queryEngines` | 字符串数组 | 见[查询来源](#查询来源) | 构建搜索词池的来源 | `CONFIG_SEARCH_QUERY_ENGINES` \* |
+| `searchSettings.searchResultVisitTime` | 字符串 | `"10sec"` | 每个搜索结果的停留时间 | `CONFIG_SEARCH_VISIT_TIME` |
+| `searchSettings.searchDelay.min` | 字符串 | `"30sec"` | 两次搜索之间的最短延迟 | `CONFIG_SEARCH_DELAY_MIN` |
+| `searchSettings.searchDelay.max` | 字符串 | `"1min"` | 两次搜索之间的最长延迟 | `CONFIG_SEARCH_DELAY_MAX` |
+| `searchSettings.readDelay.min` | 字符串 | `"30sec"` | 阅读任务的最短延迟 | `CONFIG_SEARCH_READ_DELAY_MIN` |
+| `searchSettings.readDelay.max` | 字符串 | `"1min"` | 阅读任务的最长延迟 | `CONFIG_SEARCH_READ_DELAY_MAX` |
 
-Desktop and mobile search quotas are tracked independently from the dashboard counters. All `mobileSearch` entries are combined for the mobile quota, while all `pcSearch` entries are combined for desktop execution; a counter explicitly identified as Edge is also shown separately for diagnostics. The script skips only the completed platform, so a completed `60/60` mobile quota does not prevent an incomplete desktop quota from running. With `parallelSearching` enabled, both incomplete quotas can run concurrently in their own browser contexts.
+桌面端和移动端的搜索配额按面板计数器分别统计。所有 `mobileSearch` 条目合并为移动端配额，所有 `pcSearch` 条目合并为桌面端执行；明确标记为 Edge 的计数器会单独显示用于诊断。脚本只会跳过已完成的平台，所以移动端 `60/60` 已满时，未完成的桌面端配额仍会继续执行。开启 `parallelSearching` 时，两个未完成的配额会各自在独立的浏览器上下文中同时运行。
 
 > [!NOTE]
-> \* Docker `CONFIG_*` array values are comma-separated strings e.g. `"error,warn"`. Regex patterns must be set directly in `config.json`.
+> \* Docker 里的 `CONFIG_*` 数组值是用逗号分隔的字符串，例如 `"error,warn"`。正则表达式必须直接写在 `config.json` 中。
 
-#### Query sources
+#### 查询来源
 
-`searchSettings.queryEngines` controls where the main search topics come from. Pick any combination; topics from all selected sources are pooled and de-duplicated. When `searchSettings.clusterSearch` is enabled, each main topic is expanded on demand with Bing suggestions, that topic cluster is shuffled and completed, and only then does searching move to the next main topic.
+`searchSettings.queryEngines` 控制主要搜索主题从哪里来。可以任选几种组合，所有选中来源的主题会汇总并去重。开启 `searchSettings.clusterSearch` 时，每个主题会按需用必应建议词扩展，打乱顺序搜索完这一簇后，再进入下一个主题。
 
-Core sources:
+核心来源：
 
-| Selector     | Source                                           |
-| ------------ | ------------------------------------------------ |
-| `google`     | Google Trends (trending searches)                |
-| `wikipedia`  | Wikipedia most-read articles (previous day)      |
-| `wikirandom` | Random Wikipedia articles                        |
-| `hackernews` | Hacker News front-page stories                   |
-| `reddit`     | Reddit r/popular post titles                     |
-| `local`      | Bundled `src/functions/search-queries.json` list |
+| 选择器 | 来源 |
+| --- | --- |
+| `google` | Google 趋势（热门搜索） |
+| `wikipedia` | 维基百科最多阅读条目（前一天） |
+| `wikirandom` | 维基百科随机条目 |
+| `hackernews` | Hacker News 首页文章 |
+| `reddit` | Reddit r/popular 帖子标题 |
+| `local` | 自带的 `src/functions/search-queries.json` 列表 |
 
-RSS feeds use a dotted path - `rss` for every feed, `rss.<site>` for a whole site, or `rss.<site>.<endpoint>` for a single feed:
+RSS 源用点分路径：`rss` 表示全部源，`rss.<站点>` 表示某个站点的全部源，`rss.<站点>.<端点>` 表示单个源：
 
-| Selector           | Feeds                                                          |
-| ------------------ | -------------------------------------------------------------- |
-| `rss.googleTrends` | Google Trends RSS (`gb`, `us`)                                 |
-| `rss.googleNews`   | Google News (`gb`, `us`, `world`, `technology`, `business`)    |
-| `rss.bbc`          | BBC News (`top`, `world`, `technology`, `business`, `science`) |
-| `rss.guardian`     | The Guardian (`international`, `world`, `technology`)          |
-| `rss.theVerge`     | The Verge (`all`)                                              |
-| `rss.arsTechnica`  | Ars Technica (`all`)                                           |
-| `rss.reddit`       | Reddit listing feeds (`popular`, `worldnews`, `technology`)    |
+| 选择器 | 源 |
+| --- | --- |
+| `rss.googleTrends` | Google 趋势 RSS（`gb`、`us`） |
+| `rss.googleNews` | Google 新闻（`gb`、`us`、`world`、`technology`、`business`） |
+| `rss.bbc` | BBC 新闻（`top`、`world`、`technology`、`business`、`science`） |
+| `rss.guardian` | 卫报（`international`、`world`、`technology`） |
+| `rss.theVerge` | The Verge（`all`） |
+| `rss.arsTechnica` | Ars Technica（`all`） |
+| `rss.reddit` | Reddit 列表源（`popular`、`worldnews`、`technology`） |
 
-Add your own feeds in `src/constants/rssFeeds.ts`.
+可以在 `src/constants/rssFeeds.ts` 里添加自己的源。
 
-Default:
+默认值：
 
 ```json
 [
@@ -294,182 +277,164 @@ Default:
 ]
 ```
 
-### Experimental
+### 实验性功能
 
-Opt-in features that may change. Disabled by default.
+这些是按需开启、可能变动的功能，默认关闭。
 
-| Setting                        | Type    | Default | Description                                                             | Docker environment variable              |
-| ------------------------------ | ------- | ------- | ----------------------------------------------------------------------- | ---------------------------------------- |
-| `experimental.apiSearch`       | boolean | `false` | Perform Bing searches over HTTP instead of driving a browser page       | `CONFIG_EXPERIMENTAL_API_SEARCH`         |
-| `experimental.apiSearchOnBing` | boolean | `false` | Complete ExploreOnBing offers over HTTP instead of the browser          | `CONFIG_EXPERIMENTAL_API_SEARCH_ON_BING` |
-| `experimental.blockMedia`      | boolean | `false` | Block post-login browser `image` and `media` requests to reduce traffic | `CONFIG_EXPERIMENTAL_BLOCK_MEDIA`        |
-| `experimental.edgeBrowsing`    | boolean | `false` | Report the 30-minute Edge browsing activity as a background HTTP task   | `CONFIG_EXPERIMENTAL_EDGE_BROWSING`      |
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `experimental.apiSearch` | 布尔值 | `false` | 用 HTTP 执行必应搜索，不驱动浏览器页面 | `CONFIG_EXPERIMENTAL_API_SEARCH` |
+| `experimental.apiSearchOnBing` | 布尔值 | `false` | 用 HTTP 而不是浏览器完成探索必应任务 | `CONFIG_EXPERIMENTAL_API_SEARCH_ON_BING` |
+| `experimental.blockMedia` | 布尔值 | `false` | 登录后拦截浏览器的图片和媒体请求以减少流量 | `CONFIG_EXPERIMENTAL_BLOCK_MEDIA` |
+| `experimental.edgeBrowsing` | 布尔值 | `false` | 以后台 HTTP 任务上报 30 分钟 Edge 浏览活动 | `CONFIG_EXPERIMENTAL_EDGE_BROWSING` |
 
-When `experimental.blockMedia` is enabled, the automated flow activates it only after authentication has been
-verified and the session has been saved. The manual-login flow keeps media enabled throughout; `npm run open-session` still
-applies the configured blocker immediately because it opens an already-saved session.
+开启 `experimental.blockMedia` 后，自动流程只会在完成登录验证并且会话保存之后才启用它。手动登录流程全程保持媒体加载；`npm run open-session` 因为打开的是已保存的会话，会立即套用所配置的拦截。
 
-When `experimental.edgeBrowsing` is enabled, the task starts before the normal activity sequence and runs as a separate Promise alongside Daily Set, promotions, app activities, and searches. If foreground work finishes first, the account remains open until this Promise settles. Accounts without the promotion, an access token, or remaining Edge work are skipped immediately.
+开启 `experimental.edgeBrowsing` 后，该任务会在正常活动流程之前启动，作为一个独立的 Promise 与每日任务、推广活动、应用活动和搜索并行执行。如果前台任务先完成，账号会保持打开直到这个 Promise 结束。没有相关推广、没有访问令牌或没有剩余 Edge 任务的账号会直接跳过。
 
-#### Activity source layout
+#### 活动源码目录结构
 
-Standard activities live under `src/functions/activities`, grouped by responsibility:
+常规活动位于 `src/functions/activities`，按职责分组：
 
-- `rewards`: Daily Set, More Promotions, Punch Cards, and shared promotion dispatch
-- `api`: individual Rewards API actions
-- `app`: individual mobile-app activities and App Promotions orchestration
-- `search`: browser search flows, search tracking, and shared SearchOnBing behavior
-- `visualSearch`: the visual-search activity and its browser transport
-- `experimental`: API Search, API SearchOnBing, Edge Browsing, and their supporting transports
+- `rewards`：每日任务、更多推广、打卡任务及共享的推广调度
+- `api`：单个奖励接口操作
+- `app`：单个移动端应用活动及 App Promotions 的调度
+- `search`：浏览器搜索流程、搜索跟踪及共享的 SearchOnBing 行为
+- `visualSearch`：视觉搜索活动及其浏览器传输层
+- `experimental`：API 搜索、API SearchOnBing、Edge 浏览及其支持的传输层
 
-Experimental activities live with the other activities under `src/functions/activities/experimental`. The browser-only media blocker lives at `src/browser/MediaBlocker.ts`. `BrowserFunc` contains shared Rewards/browser/session transport only, rather than individual search or visual-search implementations.
+实验性活动与其他活动一起放在 `src/functions/activities/experimental` 下。只在浏览器端使用的媒体拦截器在 `src/browser/MediaBlocker.ts`。`BrowserFunc` 只包含共享的奖励/浏览器/会话传输逻辑，不包含具体的搜索或视觉搜索实现。
 
 > [!NOTE]
-> [Playwright documents](https://playwright.dev/docs/api/class-browsercontext#browser-context-route) that request routing disables the browser HTTP cache while routing is active. Image-heavy pages will usually transfer substantially less data with media blocking enabled, but cache-heavy sites are not guaranteed to use less total bandwidth or load faster. Keep this option disabled if a site depends on image/media load events.
+> [Playwright 文档](https://playwright.dev/docs/api/class-browsercontext#browser-context-route)说明：请求路由启用期间，浏览器的 HTTP 缓存会被禁用。开启媒体拦截后，图片较多的页面通常能明显减少流量，但缓存较多的网站不保证总流量更少或加载更快。如果某个网站依赖图片/媒体的加载事件，请保持该选项关闭。
 
 > [!NOTE]
-> The API paths are faster but depend on the modern dashboard's endpoints. If an ExploreOnBing offer ever fails to be credited, turn `apiSearchOnBing` off to fall back to the browser path.
+> 接口路径更快，但依赖新版面板的接口。如果某次探索必应任务没有入账，可以把 `apiSearchOnBing` 关掉，退回浏览器方式。
 
-Regardless of the experimental search settings, normal Rewards actions use the cookies and action data captured during bootstrap without refreshing the visible page. The browser remains idle until a browser-backed search starts. A failed or unacknowledged URL-reward request triggers one context refresh and one retry; successful requests use the balance returned by the server action.
+无论实验性搜索设置如何，常规奖励操作都使用启动阶段捕获的 Cookie 和操作数据，不会刷新可见页面。浏览器会保持空闲，直到有基于浏览器的搜索开始。URL 奖励请求失败或未确认时，会触发一次上下文刷新并重试一次；成功的请求使用服务器返回的余额。
 
-### Logging
+### 日志
 
-| Setting                          | Type     | Default                | Description                       | Docker environment variable     |
-| -------------------------------- | -------- | ---------------------- | --------------------------------- | ------------------------------- |
-| `debugLogs`                      | boolean  | `false`                | Enable debug logging              | `CONFIG_DEBUG_LOGS`             |
-| `consoleLogFilter.enabled`       | boolean  | `false`                | Enable console log filtering      | `CONFIG_LOG_FILTER_ENABLED`     |
-| `consoleLogFilter.mode`          | string   | `"whitelist"`          | Filter mode (whitelist/blacklist) | `CONFIG_LOG_FILTER_MODE`        |
-| `consoleLogFilter.levels`        | string[] | `["error", "warn"]`    | Log levels to filter              | `CONFIG_LOG_FILTER_LEVELS` \*   |
-| `consoleLogFilter.keywords`      | string[] | `["starting account"]` | Keywords to filter                | `CONFIG_LOG_FILTER_KEYWORDS` \* |
-| `consoleLogFilter.regexPatterns` | string[] | `[]`                   | Regex patterns for filtering      |                                 |
-
-> [!NOTE]
-> \* Docker `CONFIG_*` array values are comma-separated strings e.g. `"error,warn"`. Regex patterns must be set directly in `config.json`.
-
-### Proxy
-
-| Setting                         | Type    | Default | Description                                                        | Docker environment variable              |
-| ------------------------------- | ------- | ------- | ------------------------------------------------------------------ | ---------------------------------------- |
-| `proxy.queryEngine`             | boolean | `true`  | Proxy query engine requests                                        | `CONFIG_PROXY_QUERY_ENGINE`              |
-| `proxy.ignoreCertificateErrors` | boolean | `false` | Disable browser TLS certificate verification for intercept proxies | `CONFIG_PROXY_IGNORE_CERTIFICATE_ERRORS` |
-
-Leave `proxy.ignoreCertificateErrors` disabled for normal HTTP(S)/SOCKS proxies. Enabling it weakens TLS protection for the entire browser context and should only be used when a trusted intercepting proxy cannot otherwise present a valid certificate.
-
-`proxy.queryEngine` controls whether query-source HTTP requests use the account HTTP proxy. Set the corresponding `ACCOUNT_N_PROXY_HTTP=true` (and configure `ACCOUNT_N_PROXY_*`) for those HTTP requests to have a proxy available; browser traffic uses `ACCOUNT_N_PROXY_URL` independently.
-
-Account browser proxies support `http://`, `https://`, `socks4://`, and `socks5://` (a bare hostname is treated as HTTP). HTTP(S) proxies may use `ACCOUNT_N_PROXY_USERNAME` and `ACCOUNT_N_PROXY_PASSWORD`; Patchright does not support browser authentication for SOCKS4/SOCKS5 proxies. Invalid protocols, ports, partial credentials, and authenticated SOCKS proxy configurations are rejected during account validation before the browser starts.
-
-### Webhooks
-
-| Setting                                  | Type     | Default                                              | Description                       | Docker environment variable             |
-| ---------------------------------------- | -------- | ---------------------------------------------------- | --------------------------------- | --------------------------------------- |
-| `webhook.discord.enabled`                | boolean  | `false`                                              | Enable Discord webhook            | `CONFIG_DISCORD_ENABLED`                |
-| `webhook.discord.url`                    | string   | `""`                                                 | Discord webhook URL               | `CONFIG_DISCORD_URL`                    |
-| `webhook.telegram.enabled`               | boolean  | `false`                                              | Enable Telegram webhook           | `CONFIG_TELEGRAM_ENABLED`               |
-| `webhook.telegram.botToken`              | string   | `""`                                                 | Telegram bot token                | `CONFIG_TELEGRAM_BOTTOKEN`              |
-| `webhook.telegram.chatId`                | string   | `""`                                                 | Telegram chat id                  | `CONFIG_TELEGRAM_CHATID`                |
-| `webhook.ntfy.enabled`                   | boolean  | `false`                                              | Enable ntfy notifications         | `CONFIG_NTFY_ENABLED`                   |
-| `webhook.ntfy.url`                       | string   | `""`                                                 | ntfy server URL                   | `CONFIG_NTFY_URL`                       |
-| `webhook.ntfy.topic`                     | string   | `""`                                                 | ntfy topic                        | `CONFIG_NTFY_TOPIC`                     |
-| `webhook.ntfy.token`                     | string   | `""`                                                 | ntfy authentication token         | `CONFIG_NTFY_TOKEN`                     |
-| `webhook.ntfy.title`                     | string   | `"Microsoft-Rewards-Script"`                         | Notification title                | `CONFIG_NTFY_TITLE`                     |
-| `webhook.ntfy.tags`                      | string[] | `["bot", "notify"]`                                  | Notification tags                 | `CONFIG_NTFY_TAGS` \*                   |
-| `webhook.ntfy.priority`                  | number   | `3`                                                  | Notification priority (1-5)       | `CONFIG_NTFY_PRIORITY`                  |
-| `webhook.webhookLogFilter.enabled`       | boolean  | `false`                                              | Enable webhook log filtering      | `CONFIG_WEBHOOK_LOG_FILTER_ENABLED`     |
-| `webhook.webhookLogFilter.mode`          | string   | `"whitelist"`                                        | Filter mode (whitelist/blacklist) | `CONFIG_WEBHOOK_LOG_FILTER_MODE`        |
-| `webhook.webhookLogFilter.levels`        | string[] | `["error"]`                                          | Log levels to send                | `CONFIG_WEBHOOK_LOG_FILTER_LEVELS` \*   |
-| `webhook.webhookLogFilter.keywords`      | string[] | `["starting account", "select number", "collected"]` | Keywords to filter                | `CONFIG_WEBHOOK_LOG_FILTER_KEYWORDS` \* |
-| `webhook.webhookLogFilter.regexPatterns` | string[] | `[]`                                                 | Regex patterns for filtering      |                                         |
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `debugLogs` | 布尔值 | `false` | 启用调试日志 | `CONFIG_DEBUG_LOGS` |
+| `consoleLogFilter.enabled` | 布尔值 | `false` | 启用控制台日志筛选 | `CONFIG_LOG_FILTER_ENABLED` |
+| `consoleLogFilter.mode` | 字符串 | `"whitelist"` | 筛选模式（白名单/黑名单） | `CONFIG_LOG_FILTER_MODE` |
+| `consoleLogFilter.levels` | 字符串数组 | `["error", "warn"]` | 要筛选的日志级别 | `CONFIG_LOG_FILTER_LEVELS` \* |
+| `consoleLogFilter.keywords` | 字符串数组 | `["starting account"]` | 要筛选的关键词 | `CONFIG_LOG_FILTER_KEYWORDS` \* |
+| `consoleLogFilter.regexPatterns` | 字符串数组 | `[]` | 用于筛选的正则表达式 | |
 
 > [!NOTE]
-> \* Docker `CONFIG_*` array values are comma-separated strings e.g. `"error,warn"`. Regex patterns must be set directly in `config.json`.
+> \* Docker 里的 `CONFIG_*` 数组值是用逗号分隔的字符串，例如 `"error,warn"`。正则表达式必须直接写在 `config.json` 中。
+
+### 代理
+
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `proxy.queryEngine` | 布尔值 | `true` | 代理查询引擎请求 | `CONFIG_PROXY_QUERY_ENGINE` |
+| `proxy.ignoreCertificateErrors` | 布尔值 | `false` | 为抓包代理关闭浏览器的 TLS 证书校验 | `CONFIG_PROXY_IGNORE_CERTIFICATE_ERRORS` |
+
+普通的 HTTP(S)/SOCKS 代理请保持 `proxy.ignoreCertificateErrors` 关闭。开启它会削弱整个浏览器上下文的 TLS 保护，只应在受信任的抓包代理无法提供有效证书时使用。
+
+`proxy.queryEngine` 决定查询来源的 HTTP 请求是否使用账号的 HTTP 代理。要让这些 HTTP 请求走代理，需要把对应的 `ACCOUNT_N_PROXY_HTTP=true` 打开（并配置 `ACCOUNT_N_PROXY_*`）；浏览器流量则独立使用 `ACCOUNT_N_PROXY_URL`。
+
+账号浏览器代理支持 `http://`、`https://`、`socks4://` 和 `socks5://`（只写主机名时按 HTTP 处理）。HTTP(S) 代理可以使用 `ACCOUNT_N_PROXY_USERNAME` 和 `ACCOUNT_N_PROXY_PASSWORD`；Patchright 不支持 SOCKS4/SOCKS5 代理的浏览器认证。无效的协议、端口、不完整的用户名密码以及带认证的 SOCKS 代理配置，都会在启动浏览器前、账号校验阶段被拒绝。
+
+### 网页推送通知
+
+| 设置 | 类型 | 默认值 | 说明 | Docker 环境变量 |
+| --- | --- | --- | --- | --- |
+| `webhook.discord.enabled` | 布尔值 | `false` | 启用 Discord 通知 | `CONFIG_DISCORD_ENABLED` |
+| `webhook.discord.url` | 字符串 | `""` | Discord 通知地址 | `CONFIG_DISCORD_URL` |
+| `webhook.telegram.enabled` | 布尔值 | `false` | 启用 Telegram 通知 | `CONFIG_TELEGRAM_ENABLED` |
+| `webhook.telegram.botToken` | 字符串 | `""` | Telegram 机器人令牌 | `CONFIG_TELEGRAM_BOTTOKEN` |
+| `webhook.telegram.chatId` | 字符串 | `""` | Telegram 会话编号 | `CONFIG_TELEGRAM_CHATID` |
+| `webhook.ntfy.enabled` | 布尔值 | `false` | 启用 ntfy 通知 | `CONFIG_NTFY_ENABLED` |
+| `webhook.ntfy.url` | 字符串 | `""` | ntfy 服务器地址 | `CONFIG_NTFY_URL` |
+| `webhook.ntfy.topic` | 字符串 | `""` | ntfy 主题 | `CONFIG_NTFY_TOPIC` |
+| `webhook.ntfy.token` | 字符串 | `""` | ntfy 认证令牌 | `CONFIG_NTFY_TOKEN` |
+| `webhook.ntfy.title` | 字符串 | `"Microsoft-Rewards-Script"` | 通知标题 | `CONFIG_NTFY_TITLE` |
+| `webhook.ntfy.tags` | 字符串数组 | `["bot", "notify"]` | 通知标签 | `CONFIG_NTFY_TAGS` \* |
+| `webhook.ntfy.priority` | 数字 | `3` | 通知优先级（1-5） | `CONFIG_NTFY_PRIORITY` |
+| `webhook.webhookLogFilter.enabled` | 布尔值 | `false` | 启用通知日志筛选 | `CONFIG_WEBHOOK_LOG_FILTER_ENABLED` |
+| `webhook.webhookLogFilter.mode` | 字符串 | `"whitelist"` | 筛选模式（白名单/黑名单） | `CONFIG_WEBHOOK_LOG_FILTER_MODE` |
+| `webhook.webhookLogFilter.levels` | 字符串数组 | `["error"]` | 要发送的日志级别 | `CONFIG_WEBHOOK_LOG_FILTER_LEVELS` \* |
+| `webhook.webhookLogFilter.keywords` | 字符串数组 | `["starting account", "select number", "collected"]` | 要筛选的关键词 | `CONFIG_WEBHOOK_LOG_FILTER_KEYWORDS` \* |
+| `webhook.webhookLogFilter.regexPatterns` | 字符串数组 | `[]` | 用于筛选的正则表达式 | |
+
+> [!NOTE]
+> \* Docker 里的 `CONFIG_*` 数组值是用逗号分隔的字符串，例如 `"error,warn"`。正则表达式必须直接写在 `config.json` 中。
 
 > [!WARNING]
-> **NTFY** users set the `webhookLogFilter` to `enabled`, or you will receive push notifications for _all_ logs.
-> When enabled, only account start, 2FA codes, and account completion summaries are delivered as push notifications.
-> Customize which notifications you receive with the `keywords` options.
+> **ntfy** 用户务必把 `webhookLogFilter` 设为开启，否则**所有**日志都会推送给你。
+> 开启后只会推送账号开始、两步验证码和账号完成摘要。
+> 可以用 `keywords` 选项自定义要接收哪些通知。
 
 ---
 
-## Troubleshooting
+## 故障排查
 
 > [!TIP]
-> Most login issues can be fixed by deleting your /sessions folder, and redeploying the script
+> 大多数登录问题都可以通过删除 `sessions` 文件夹并重新部署脚本来解决。
 
-### Manual login
+### 手动登录
 
-Use the manual-login command when an account needs an interactive Microsoft sign-in. It opens the same bundled
-patched Chromium browser in headful mode and does not invoke the automated login handler. After you finish signing
-in, the command waits until the browser remains on `rewards.bing.com` for five continuous seconds, saves the session,
-and closes the browser automatically.
+当某个账号需要交互式微软登录时，可以使用手动登录命令。它会以有界面模式打开同一个自带的修补版 Chromium 浏览器，不调用自动登录流程。你完成登录后，命令会等待浏览器在 `rewards.bing.com` 页面连续停留 5 秒，然后保存会话并自动关闭浏览器。
 
 ```bash
-# Create or refresh the mobile session used at the start of automated runs
+# 创建或刷新自动运行开始时使用的移动端会话
 npm run manual-login -- --email user@example.com
 
-# Create or refresh only the desktop session
+# 只创建或刷新桌面端会话
 npm run manual-login -- --email user@example.com --platform desktop
 
-# Create mobile and desktop sessions sequentially
+# 依次创建移动端和桌面端会话
 npm run manual-login -- --email user@example.com --platform both
 
-# Ignore existing cookies and perform a clean sign-in
+# 忽略已有 Cookie，进行全新登录
 npm run manual-login -- --email user@example.com --fresh
 ```
 
-The email must match an `ACCOUNT_N_EMAIL` entry in `.env`. Existing cookies are restored by default, while `--fresh`
-starts without them but retains a compatible saved fingerprint when fingerprint persistence is enabled. The command
-uses the selected account's language, region, proxy, proxy credentials, and fingerprint settings from `.env`. For
-consistent device identity between the manual and automated browser, enable `ACCOUNT_N_SAVE_FINGERPRINT_MOBILE=true`
-and/or
-`ACCOUNT_N_SAVE_FINGERPRINT_DESKTOP=true` for the platforms you use.
+邮箱必须和 `.env` 里的某个 `ACCOUNT_N_EMAIL` 一致。默认会恢复已有 Cookie；加上 `--fresh` 则不使用已有 Cookie，但开启指纹保存时仍会沿用兼容的已保存指纹。命令会使用 `.env` 中该账号的语言、地区、代理、代理账号密码和指纹设置。如果希望手动登录和自动运行的设备身份保持一致，请按所用平台开启 `ACCOUNT_N_SAVE_FINGERPRINT_MOBILE=true` 和/或 `ACCOUNT_N_SAVE_FINGERPRINT_DESKTOP=true`。
 
-The session path, global timeout, media-blocking option, and proxy TLS option come from `config.json`. The corresponding
-`CONFIG_GLOBAL_TIMEOUT`, `CONFIG_EXPERIMENTAL_BLOCK_MEDIA`, and
-`CONFIG_PROXY_IGNORE_CERTIFICATE_ERRORS` environment overrides are also applied after `.env` is loaded. Manual login
-forces a visible browser and defers media blocking for the entire interactive authentication flow, even when
-`experimental.blockMedia` is enabled. Automated runs resume the configured blocker only after login verification and
-session saving, so authentication SVGs, QR codes, and videos cannot be blocked by this option.
+会话路径、全局超时、媒体拦截选项和代理 TLS 选项来自 `config.json`。`.env` 加载后也会应用对应的 `CONFIG_GLOBAL_TIMEOUT`、`CONFIG_EXPERIMENTAL_BLOCK_MEDIA`、`CONFIG_PROXY_IGNORE_CERTIFICATE_ERRORS` 环境变量覆盖。手动登录会强制显示浏览器窗口，并在整个交互式登录过程中延后媒体拦截（即使开启了 `experimental.blockMedia`）。自动运行只在登录验证完成并保存会话后才恢复所配置的拦截，因此登录用的验证码图片、二维码和视频不会被拦截。
 
-Run this command directly on a computer with a graphical desktop and a full Patchright Chromium installation. The
-default Docker image contains only the headless browser shell and cannot display this interactive window.
+请在带图形桌面的电脑上运行此命令，并已完整安装 Patchright Chromium。默认 Docker 镜像只含无界面浏览器内核，无法显示这个交互窗口。
 
-### Session management
+### 会话管理
 
-The session utility requires an explicit command, so running it without an
-argument only displays help and never deletes anything.
+会话工具要求明确给出子命令，不带参数运行只会显示帮助，不会删除任何东西。
 
 ```bash
-# List stored mobile and desktop sessions
+# 列出已保存的移动端和桌面端会话
 npm run clear-sessions -- list
 
-# Delete the sessions belonging to one account
+# 删除某个账号的会话
 npm run clear-sessions -- email user@example.com
 
-# Delete every stored session
+# 删除所有已保存的会话
 npm run clear-sessions -- all
 ```
 
 ```bash
-# List safe session metadata
+# 列出安全的会话元数据
 curl --request GET \
   --url http://127.0.0.1:3010/sessions \
   --header 'Authorization: Bearer YOUR_API_TOKEN'
 
-# Delete only user@example.com's mobile and desktop sessions
+# 只删除 user@example.com 的移动端和桌面端会话
 curl --request DELETE \
   --url http://127.0.0.1:3010/sessions/user%40example.com \
   --header 'Authorization: Bearer YOUR_API_TOKEN'
 ```
 
-See the [Control API session documentation](scripts/api/README.md#session-management)
-for response data, Axios examples, and error behavior.
+响应数据、Axios 示例和错误行为见[控制接口会话文档](scripts/api/README.md#session-management)。
 
 ---
 
-## Disclaimer
+## 免责声明
 
-Use at your own risk.  
-Automation of Microsoft Rewards may lead to account suspension or bans.  
-This software is provided for educational purposes only.  
-The authors are not responsible for any actions taken by Microsoft.
+使用风险自负。
+自动化操作微软奖励可能导致账号被暂停或封禁。
+本软件仅供学习用途。
+作者不对微软采取的任何行动负责。
