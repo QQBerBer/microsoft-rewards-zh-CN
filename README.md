@@ -6,18 +6,50 @@
 
 个人学习用，遵守微软服务条款，风险自负。
 
-## 快速开始
+## 快速开始（小白照着做就行）
 
-需要 Docker 和 Docker Compose。
+整个过程大概 10 分钟，不用懂代码。原理很简单：Docker 是一个能把程序打包好直接运行的工具，你装好它，再把这个仓库下载下来，填上自己的微软账号，一条命令就能跑起来，之后在浏览器里操作。
+
+### 第 1 步：装 Docker
+
+- Windows / Mac：去 [docker.com](https://www.docker.com/products/docker-desktop/) 下载 Docker Desktop，一路下一步装好，打开它，等左下角显示运行中（绿色）再继续。
+- Linux 服务器：按 [官方文档](https://docs.docker.com/engine/install/) 装 Docker Engine，Compose 一般会一起装好。
+
+装好后打开终端（Windows 用 PowerShell，Mac 用「终端」），输入 `docker --version`，能显示版本号就说明装好了。
+
+### 第 2 步：下载这个仓库
+
+点本页面右上角绿色的 **Code** 按钮 → **Download ZIP**，下载后解压到一个你找得到的文件夹，比如桌面。会用 git 的也可以 `git clone https://github.com/QQBerBer/microsoft-rewards-zh-CN.git`。
+
+### 第 3 步：填账号
+
+进解压出来的文件夹，找到 `.env.example` 文件，复制一份，把副本改名为 `.env`（注意前面有个点，没有后缀）。用记事本打开它，只改这几行：
+
+```ini
+ACCOUNT_1_EMAIL=你的微软账号邮箱
+ACCOUNT_1_PASSWORD=你的密码
+API_TOKEN=随便敲一串长一点的随机字符
+```
+
+注意：密码那行前面有个 `#` 号，要把 `#` 删掉才生效。账号开了两步验证的，再把 `ACCOUNT_1_TOTP_SECRET` 那行的 `#` 删掉，填上两步验证密钥；免密码登录的账号可以不填密码，只填邮箱和两步验证密钥。其他行不用动。
+
+### 第 4 步：启动
+
+在文件夹里打开终端：Windows 在文件夹空白处右键 →「在终端中打开」；Mac 右键文件夹 →「新建位于文件夹位置的终端窗口」。然后输入：
 
 ```bash
-cp .env.example .env   # 填账号邮箱/密码，API_TOKEN 改成一串随机长字符
 docker compose up -d --build
 ```
 
-打开 http://127.0.0.1:8890 就是面板。定时在面板的「定时计划」里设，配置在「配置」页改。
+第一次运行要下载和构建，等几分钟，看到两个容器都启动（`Started`）就好了。以后再启动不用加 `--build`。
 
-停掉：`docker compose down`
+### 第 5 步：打开面板
+
+浏览器打开 http://127.0.0.1:8890 ，能看到面板就说明成功了。先点控制条的「开始运行」手动跑一次，留意日志，需要手机确认登录时面板会提示。跑通之后到「定时计划」里设好每天自动运行的时间，之后就不用管了。
+
+想停掉：在同一个文件夹的终端里输入 `docker compose down`。数据都存在文件夹里的 `config/`、`sessions/`、`data/`，停掉不会丢。
+
+卡住了看下面「使用说明」最后的常见问题，或者把报错贴到 Issues 里问。
 
 ## 界面演示
 
