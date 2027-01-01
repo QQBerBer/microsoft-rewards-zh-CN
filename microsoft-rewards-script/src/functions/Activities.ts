@@ -3,6 +3,7 @@ import type { MicrosoftRewardsBot } from '../index'
 import { DailySet } from './activities/rewards/DailySet'
 import { MorePromotions } from './activities/rewards/MorePromotions'
 import { PunchCards } from './activities/rewards/PunchCards'
+import { ExtraOffers } from './activities/rewards/ExtraOffers'
 
 import { DailyCheckIn } from './activities/app/DailyCheckIn'
 import { ReadToEarn } from './activities/app/ReadToEarn'
@@ -64,6 +65,10 @@ export default class Activities {
 
     doMorePromotions = async (data: DashboardData): Promise<void> => {
         await new MorePromotions(this.bot).run(data)
+    }
+
+    doExtraOffers = async (): Promise<void> => {
+        await new ExtraOffers(this.bot).run()
     }
 
     doPunchCardsMobile = async (data: DashboardData): Promise<void> => {

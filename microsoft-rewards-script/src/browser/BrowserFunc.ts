@@ -959,6 +959,44 @@ export default class BrowserFunc {
         return availablePages.length ? this.bot.browser.react.snapshotPage(availablePages) : null
     }
 
+    // Fetches the /earn page with a specific Accept-Language header and builds a snapshot from it.
+    // The Rewards page serves locale-specific offer ids (e.g. ZHstar_* vs ENstar_*), so extra
+    // offers that are only listed for another language can be discovered this way.
+    async fetchEarnSnapshotForLanguage(lang: string): Promise<PageSnapshot | null> {
+        try {
+            const headers: Record<string, string> = {
+                ...((this.bot.fingerprint?.headers ?? {}) as Record<string, string>),
+                'Accept-Language': lang
+            }
+            delete headers['Cookie']
+            delete headers['cookie']
+
+            const response = await this.bot.http.request<string>({
+                url: URLs.rewards.earn,
+                method: 'GET',
+                headers: {
+                    ...headers,
+                    Cookie: this.buildCookieHeader(this.getCachedCookies(undefined, URLs.rewards.earn)),
+                    Referer: URLs.rewards.referer,
+                    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+                },
+                responseType: 'text'
+            })
+
+            await this.applyResponseCookies(URLs.rewards.earn, response.headers['set-cookie'])
+            if (typeof response.data !== 'string') return null
+
+            return this.bot.browser.react.snapshotPage([response.data])
+        } catch (error) {
+            this.bot.logger.debug(
+                this.bot.isMobile,
+                'EARN-SNAPSHOT',
+                `Failed to fetch /earn with lang=${lang} | ${error instanceof Error ? error.message : String(error)}`
+            )
+            return null
+        }
+    }
+
     private async fetchRewardsHtml(url: string, route: string): Promise<string | null> {
         try {
             const headers = { ...(this.bot.fingerprint?.headers ?? {}) }

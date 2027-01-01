@@ -53,10 +53,9 @@ export class PunchCards extends BaseActivity {
         )
 
         this.mergeApiParents(parents, apiById)
-        const pending = parents.filter(parent => {
-            if (parent.complete) return false
-            return !this.bot.config.skipNonPointTasks || parent.pointProgressMax > 0
-        })
+        // Keep every incomplete quest: the quest list page no longer exposes a point value
+        // for every card, so pointProgressMax can be 0 even though the card is worth points.
+        const pending = parents.filter(parent => !parent.complete)
 
         if (!pending.length) {
             this.bot.logger.info(this.bot.isMobile, 'PUNCHCARD', 'No actionable quests')

@@ -2,7 +2,7 @@
 
 把 [TheNetsky/Microsoft-Rewards-Script](https://github.com/TheNetsky/Microsoft-Rewards-Script) 和 [mgrimace/rewards-dashboard](https://github.com/mgrimace/rewards-dashboard) 放在一起，面板界面翻成了中文，Docker 一条命令一起跑起来。自己用着方便，顺手整理出来。
 
-脚本负责每日搜索、每日任务、打卡这些；面板在浏览器里看积分和运行记录，启停、定时、改配置。脚本这边还加了桌面应用的每周任务（`workers.doDesktopAppQuests`，默认开），搜索次数按账号等级算，不多搜。
+脚本负责每日搜索、每日任务、打卡这些，跑完后会再补做页面上的其它日常活动（中英文两套都做），最后自动领取待领积分；面板在浏览器里看积分和运行记录，启停、定时、改配置。脚本这边还加了桌面应用的每周任务（`workers.doDesktopAppQuests`，默认开），搜索次数按账号等级算，不多搜。
 
 个人学习用，遵守微软服务条款，风险自负。
 

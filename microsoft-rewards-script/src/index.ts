@@ -811,6 +811,7 @@ export class MicrosoftRewardsBot {
 
                     if (this.config.workers.doDailySet) await this.activities.doDailySet(data)
                     if (this.config.workers.doMorePromotions) await this.activities.doMorePromotions(data)
+                    if (this.config.workers.doMorePromotions && this.config.activities.urlReward) await this.activities.doExtraOffers()
                     if (this.config.workers.doDesktopAppQuests) await this.activities.doDesktopAppQuests()
                     if (appAvailable && this.config.workers.doDailyCheckIn) await this.activities.doDailyCheckIn()
                     if (appAvailable && this.config.workers.doAppPromotions && appData)
@@ -827,6 +828,7 @@ export class MicrosoftRewardsBot {
                     if (this.config.workers.doDailySet) await this.activities.doDailySet(data)
                     if (this.config.workers.doActivateSearchPerk) await this.activities.doActivateSearchPerk(data)
                     if (this.config.workers.doMorePromotions) await this.activities.doMorePromotions(data)
+                    if (this.config.workers.doMorePromotions && this.config.activities.urlReward) await this.activities.doExtraOffers()
                     if (this.config.workers.doDesktopAppQuests) await this.activities.doDesktopAppQuests()
                     if (appAvailable && this.config.workers.doDailyCheckIn) await this.activities.doDailyCheckIn()
                     if (appAvailable && this.config.workers.doAppPromotions && appData)
