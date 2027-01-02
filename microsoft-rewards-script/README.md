@@ -10,6 +10,13 @@
 
 > 说明：这份文件是脚本部分的使用说明（根据上游原版文档翻译）。想把脚本和控制面板一起部署，请看仓库根目录的 `README.md` 与 `docker-compose.yml`。
 
+> [!IMPORTANT]
+> **本仓库相对上游补充的运行行为**
+> - **每日完成台账**：每个账号当天已完成的类别记录在 `sessions/run-ledger.json`。同一天被容器 cron、面板定时、补跑、手动等多个入口重复触发时，只补未完成的类别；全部完成则跳过该账号且不再登录。`POST /start`、`POST /restart` 带 `{"forceRerun": true}` 可强制整天重跑，强制操作会写入台账审计。
+> - **机器人警告冷却**：收到 `Fraud_UserWarning_BotScore_UX` 后按账号持久化冷却截止时间（`botWarningCooldownDays`，默认 3 天），冷却期内下次运行在登录前就跳过该账号，整轮以非 0 退出码结束并发出 warn 级日志。冷却仅是止损，没有证据表明等待几天就一定能解除警告或避免封号；`POST /bot-warnings/:email/clear`（带 `{"note":"原因"}`）可手动解除并留痕。
+> - **补充活动安全模式**：`workers.doExtraOffers` 独立开关（默认开），只上报已知类型（11 = url 奖励）的 `/earn` 活动，缺失或未知类型跳过并记录日志，不再猜测类型；`extraOffersDryRun=true` 只列清单不实际上报（仍需登录抓取页面，不是零风险）；上报后分次复查余额确认到账。
+> - **配置与接口**：`contintueOnBotWarning` 已改名 `continueOnBotWarning`，旧拼写仍可读取但会提示改名；`GET /config` 的脱敏改为白名单默认拒绝，未知字段一律 `***REDACTED***`；三个 `API_ALLOW_*` 权限默认均为 `false`，需要到 `.env` 里显式开启。
+
 ---
 
 ## 目录

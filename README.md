@@ -47,6 +47,8 @@ docker compose up -d --build
 
 浏览器打开 http://127.0.0.1:8890 进入面板。建议先点控制条的「开始运行」手动跑一次确认账号能正常登录，需要手机确认时面板会有提示；确认无误后在「定时计划」里设置每天自动运行的时间。
 
+面板默认是只读模式（`.env` 里三个 `API_ALLOW_*` 默认 `false`），可以直接看日志和积分；要回网页上改配置、改定时或显示密钥明文，把对应开关改成 `true` 并重启。
+
 想停掉：在同一个文件夹的终端里输入 `docker compose down`。数据都存在文件夹里的 `config/`、`sessions/`、`data/`，停掉不会丢。
 
 遇到问题可以先看下面「使用说明」里的常见问题，解决不了的欢迎到 Issues 提问，附上报错日志会更容易定位。
@@ -90,6 +92,25 @@ docker compose up -d --build
 - `botWarningCooldownDays`（默认 `3`）：检测到警告后冷却多少天，冷却期内该账号的运行在登录前就会被跳过。
 - `workers.doExtraOffers`（默认 `true`）：每天任务之外再扫一遍 `/earn` 页上的其它可上报活动；安全模式下只处理已知类型（11 = url 奖励），未知类型跳过并记录，不会猜类型。
 - `extraOffersDryRun`（默认 `false`）：只把符合条件的活动列在日志里不实际上报。注意抓取页面本身仍要登录账号，不是零风险操作。
+
+### 强制重跑与解除 Bot 警告冷却
+
+这两个操作面板上还没有按钮，需要在本机调用控制接口（请求头带 `API_TOKEN`）：
+
+```bash
+# 强制今天整天重跑（会在 sessions/run-ledger.json 留下审计记录）
+curl -X POST http://127.0.0.1:3010/start \
+  -H "Authorization: Bearer 你的API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"forceRerun": true}'
+
+# 查看各账号的 Bot 警告冷却状态
+curl http://127.0.0.1:3010/bot-warnings -H "Authorization: Bearer 你的API_TOKEN"
+
+# 手动解除某个账号的冷却（note 会写进审计记录）
+curl -X POST "http://127.0.0.1:3010/bot-warnings/账号邮箱/clear" \
+  -H "Authorization: Bearer 你的API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"note": "人工确认账号状态正常"}'
+```
 
 ## 目录
 
