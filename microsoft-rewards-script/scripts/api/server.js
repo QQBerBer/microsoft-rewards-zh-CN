@@ -251,6 +251,56 @@ function readForce(body) {
     return body.force ?? false
 }
 
+function readForceRerun(body) {
+    if ('forceRerun' in body && typeof body.forceRerun !== 'boolean') {
+        throw Object.assign(new Error('`forceRerun` must be a boolean.'), { code: 'BAD_REQUEST' })
+    }
+    return body.forceRerun ?? false
+}
+
+function readTrigger(body) {
+    if (!('trigger' in body) || body.trigger == null || body.trigger === '') return 'manual'
+    if (typeof body.trigger !== 'string' || !/^[A-Za-z0-9_.:-]{1,40}$/.test(body.trigger)) {
+        throw Object.assign(new Error('`trigger` must be 1-40 characters of letters, digits, _ . : -'), {
+            code: 'BAD_REQUEST'
+        })
+    }
+    return body.trigger
+}
+
+// --- daily ledger & bot-warning state (shared JSON with dist/util/DailyLedger.ts) ---
+function ledgerFilePath() {
+    let sessionPath = 'sessions'
+    try {
+        const loaded = loadConfigSafe(projectRoot)
+        if (loaded?.data && typeof loaded.data.sessionPath === 'string') sessionPath = loaded.data.sessionPath
+    } catch {}
+    return path.join(path.resolve(projectRoot, sessionPath), 'run-ledger.json')
+}
+
+function readLedgerFile() {
+    const file = ledgerFilePath()
+    try {
+        if (!fs.existsSync(file)) return { version: 1, days: {}, botWarnings: {}, audit: [] }
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+        if (!parsed || typeof parsed !== 'object') throw new Error('bad ledger')
+        parsed.days ??= {}
+        parsed.botWarnings ??= {}
+        parsed.audit ??= []
+        return parsed
+    } catch {
+        return { version: 1, days: {}, botWarnings: {}, audit: [] }
+    }
+}
+
+function writeLedgerFile(data) {
+    const file = ledgerFilePath()
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
+    fs.renameSync(tmp, file)
+}
+
 function handleEventStream(req, res, url) {
     res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -359,6 +409,8 @@ const requestHandler = async (req, res) => {
                     'POST /restart',
                     'POST /shutdown',
                     'DELETE /sessions/:email',
+                    'GET /bot-warnings',
+                    'POST /bot-warnings/:email/clear',
                     'PUT|PATCH /config',
                     'PUT|PATCH /schedule'
                 ]
@@ -540,10 +592,63 @@ const requestHandler = async (req, res) => {
         // sched read
         if (method === 'GET' && pathname === '/schedule') {
             try {
-                return sendJson(res, 200, { ...readSchedule(projectRoot), writable: ALLOW_SCHEDULE_WRITE })
+                return sendJson(res, 200, {
+                    ...readSchedule(projectRoot),
+                    envCron: process.env.CRON_SCHEDULE || null,
+                    writable: ALLOW_SCHEDULE_WRITE
+                })
             } catch (err) {
                 return sendJson(res, 500, { error: err.message, code: err.code })
             }
+        }
+
+        // bot-warning cooldown state & manual, audited release
+        if (method === 'GET' && pathname === '/bot-warnings') {
+            const ledger = readLedgerFile()
+            const warnings = Object.entries(ledger.botWarnings).map(([email, state]) => ({
+                email,
+                ...state
+            }))
+            return sendJson(res, 200, { warnings, count: warnings.length, ledger: ledgerFilePath() })
+        }
+
+        if (method === 'POST' && pathname.startsWith('/bot-warnings/') && pathname.endsWith('/clear')) {
+            let email
+            try {
+                email = decodeURIComponent(pathname.slice('/bot-warnings/'.length, -'/clear'.length)).trim()
+            } catch {
+                return sendJson(res, 400, { error: 'The account email path is not valid URL encoding.' })
+            }
+            if (!email || email.length > 320 || !email.includes('@') || containsControlCharacters(email)) {
+                return sendJson(res, 400, { error: 'A valid account email is required.' })
+            }
+            const body = await readJsonObject(req)
+            if (body.note != null && typeof body.note !== 'string') {
+                return sendJson(res, 400, { error: '`note` must be a string.' })
+            }
+            const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : ''
+            const ledger = readLedgerFile()
+            const state = ledger.botWarnings[email]
+            if (!state) return sendJson(res, 404, { error: `No bot-warning record for ${email}.` })
+            if (state.active !== true) {
+                return sendJson(res, 409, { error: `Bot-warning cooldown for ${email} is already inactive.`, warning: state })
+            }
+            const now = new Date().toISOString()
+            state.active = false
+            state.clearedAt = now
+            state.clearSource = 'manual-api'
+            if (note) state.clearNote = note
+            state.history = [
+                ...(Array.isArray(state.history) ? state.history : []),
+                { at: now, event: 'cleared-manually', ...(note ? { note } : {}), source: 'manual-api' }
+            ].slice(-50)
+            ledger.audit = [
+                ...(Array.isArray(ledger.audit) ? ledger.audit : []),
+                { at: now, type: 'bot-warning-cleared', email, note, source: 'manual-api' }
+            ].slice(-500)
+            writeLedgerFile(ledger)
+            pm.note('warn', `Bot-warning cooldown cleared manually via API for ${email}${note ? ` | note=${note}` : ''}`)
+            return sendJson(res, 200, { cleared: true, email, warning: state })
         }
 
         // sched write
@@ -591,6 +696,14 @@ const requestHandler = async (req, res) => {
                 overrides.env = body.env
             }
             try {
+                const forceRerun = readForceRerun(body)
+                const trigger = readTrigger(body)
+                if (forceRerun) {
+                    pm.note(
+                        'warn',
+                        `Manual force rerun requested via API (POST /start, trigger=${trigger}); this will be recorded in the ledger audit log.`
+                    )
+                }
                 if (body.accountIndex != null && body.excludedAccountIndexes != null) {
                     return sendJson(res, 400, {
                         error: '`accountIndex` and `excludedAccountIndexes` cannot be used together.',
@@ -606,8 +719,10 @@ const requestHandler = async (req, res) => {
                     overrides.env = { ...(overrides.env || {}), ...selection.env }
                     excludedAccounts = selection.excludedAccounts
                 }
+                overrides.env = { ...(overrides.env || {}), RUN_TRIGGER_SOURCE: trigger }
+                if (forceRerun) overrides.env.RUN_FORCE_RERUN = 'true'
                 const info = pm.start(overrides)
-                return sendJson(res, 202, { started: true, selectedAccount, excludedAccounts, ...info })
+                return sendJson(res, 202, { started: true, selectedAccount, excludedAccounts, forceRerun, trigger, ...info })
             } catch (err) {
                 if (err.code === 'ALREADY_RUNNING') return sendJson(res, 409, { error: err.message, code: err.code })
                 if (err.code === 'BAD_REQUEST') return sendJson(res, 400, { error: err.message, code: err.code })
@@ -645,6 +760,14 @@ const requestHandler = async (req, res) => {
                 overrides.env = body.env
             }
             try {
+                const forceRerun = readForceRerun(body)
+                const trigger = readTrigger(body)
+                if (forceRerun) {
+                    pm.note(
+                        'warn',
+                        `Manual force rerun requested via API (POST /restart, trigger=${trigger}); this will be recorded in the ledger audit log.`
+                    )
+                }
                 if (body.accountIndex != null && body.excludedAccountIndexes != null) {
                     return sendJson(res, 400, {
                         error: '`accountIndex` and `excludedAccountIndexes` cannot be used together.',
@@ -660,8 +783,10 @@ const requestHandler = async (req, res) => {
                     overrides.env = { ...(overrides.env || {}), ...selection.env }
                     excludedAccounts = selection.excludedAccounts
                 }
+                overrides.env = { ...(overrides.env || {}), RUN_TRIGGER_SOURCE: trigger }
+                if (forceRerun) overrides.env.RUN_FORCE_RERUN = 'true'
                 const info = await pm.restart(overrides)
-                return sendJson(res, 202, { restarted: true, selectedAccount, excludedAccounts, ...info })
+                return sendJson(res, 202, { restarted: true, selectedAccount, excludedAccounts, forceRerun, trigger, ...info })
             } catch (err) {
                 if (err.code === 'BAD_REQUEST') return sendJson(res, 400, { error: err.message, code: err.code })
                 return sendJson(res, 500, { error: err.message })
@@ -831,6 +956,21 @@ server.listen(PORT, HOST, () => {
                 : 'API is bound to a non-loopback address WITHOUT a token - anyone who can reach this port can start/stop the bot and read your logs. Set API_TOKEN.'
         )
     }
+
+    try {
+        const sched = readSchedule(projectRoot)
+        if (sched.source === 'override') {
+            const envCron = (process.env.CRON_SCHEDULE || '').trim()
+            if (envCron && envCron !== sched.cron) {
+                log(
+                    'WARN',
+                    `schedule.json (${sched.enabled ? sched.cron : 'disabled'}) overrides CRON_SCHEDULE (${envCron}). Change the schedule via /schedule or the dashboard instead of .env.`
+                )
+            } else {
+                log('INFO', 'Schedule source: schedule.json override (container cron follows it).')
+            }
+        }
+    } catch {}
 
     const ready = {
         host: HOST,

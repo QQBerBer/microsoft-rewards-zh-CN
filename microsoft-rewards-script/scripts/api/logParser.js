@@ -105,7 +105,7 @@ const RE = {
         /^Snapshot complete \| offers=(\d+) \| reportable=(\d+) \| streaks=(\d+) \| streakProtectionEnabled=(true|false|null) \| streakProtectionRemainingDays=(\d+|null) \| streakCounter=(\d+|null) \| level=([^|]+) \| account=(\S+@\S+)$/,
     accountEnd:
         /^Completed account: (\S+) \| pointsGained=(-?\d+) \| previousBalance=(\d+) \| currentBalance=(\d+) \| durationSeconds=([\d.]+)/,
-    runEnd: /^Completed all accounts \| accountsProcessed=(\d+) \| pointsGained=(-?\d+) \| previousBalance=(\d+) \| currentBalance=(\d+) \| runtimeMinutes=([\d.]+)/,
+    runEnd: /^Completed all accounts \| accountsProcessed=(\d+) \| pointsGained=(-?\d+) \| previousBalance=(\d+) \| currentBalance=(\d+) \| runtimeMinutes=([\d.]+)(?: \| skipped=(\d+))?/,
     accountError: /^(\S+@\S+): ([\s\S]+)$/,
     flowFailed: /flow failed for (\S+@\S+):/i,
     accountDelay: /^Waiting ([\d.]+) seconds before starting the next account(?: \((\S+@\S+)\))?$/,
@@ -450,6 +450,23 @@ export function applyLogToRunState(state, entry) {
             }
             break
 
+        case 'ACCOUNT-SKIP':
+            if ((m = msg.match(/^Skipped account: (\S+) \| reason=(\S+)(?: \| (.*))?$/))) {
+                const acc = ensureAccount(state, m[1])
+                if (acc) {
+                    const reason = m[2]
+                    const alreadyDone = reason === 'already-completed-today'
+                    acc.skipped = true
+                    acc.skippedReason = reason
+                    acc.success = alreadyDone ? true : false
+                    if (!alreadyDone) {
+                        acc.error = `Skipped (${reason})${m[3] ? ` | ${m[3]}` : ''}`
+                    }
+                }
+                return 'account-skip'
+            }
+            break
+
         case 'ACCOUNT-END':
             if ((m = msg.match(RE.accountEnd))) {
                 const acc = ensureAccount(state, m[1])
@@ -487,7 +504,8 @@ export function applyLogToRunState(state, entry) {
                     collected: Number(m[2]),
                     oldTotal: Number(m[3]),
                     newTotal: Number(m[4]),
-                    runtimeMinutes: Number(m[5])
+                    runtimeMinutes: Number(m[5]),
+                    ...(m[6] != null ? { skipped: Number(m[6]) } : {})
                 }
                 state.finished = true
                 state.pendingDelay = null

@@ -1,6 +1,12 @@
 # Microsoft Rewards Script Control API
 
 > 中文说明：这份文件是控制接口的详细接口参考，正文保留英文原文以便与接口字段、参数名对照。日常部署和使用请看仓库根目录的 `README.md`，以及上一级 `../README.md` 的「控制接口与面板」一节。启用控制接口只需在 `.env` 中设置 `API_MODE=true` 和 `API_TOKEN=<长随机令牌>`；其余 `API_ALLOW_*` 开关按需开启。
+>
+> 本仓库补充的接口与约定：
+> - `POST /start`、`POST /restart` 可带 `{"forceRerun": true}` 强制重跑当天所有类别（默认按 `sessions/run-ledger.json` 台账只补未完成项），可带 `"trigger": "manual"` 等来源标识；强制重跑会写入台账审计。
+> - `GET /bot-warnings` 查看各账号的机器人警告冷却状态；`POST /bot-warnings/{邮箱}/clear` 带 `{"note":"原因"}` 手动解除冷却，操作留审计记录。
+> - `GET /schedule` 额外返回 `envCron`（当前 `.env` 里的 `CRON_SCHEDULE`）；当 `schedule.json` 覆盖了它时，服务启动日志会给出警告。
+> - `GET /config` 的脱敏改为白名单式默认拒绝：只有明确列出的非敏感字段明文返回，其他以及将来新增的字段默认显示为 `***REDACTED***`。
 
 A small, dependency-free HTTP API that lets a dashboard or another local tool
 control and observe the Microsoft Rewards Script.

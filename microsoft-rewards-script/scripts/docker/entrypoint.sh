@@ -88,7 +88,7 @@ if [ "${RUN_ON_START:-false}" = "true" ]; then
       echo "[entrypoint-bg] ERROR: Unable to cd to $SCRIPT_DIR" >&2
       exit 1
     }
-    SKIP_RANDOM_SLEEP=true scripts/docker/run_daily.sh
+    SKIP_RANDOM_SLEEP=true RUN_TRIGGER_SOURCE=run-on-start scripts/docker/run_daily.sh
     echo "[entrypoint-bg] Initial run completed at $(date)"
   ) &
   echo "[entrypoint] Background process started (PID: $!)"

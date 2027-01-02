@@ -108,12 +108,15 @@ export const ConfigSchema = z.object({
     errorDiagnostics: z.boolean(),
     ensureStreakProtection: z.boolean(),
     autoClaimPunchcardRewards: z.boolean(),
-    contintueOnBotWarning: z.boolean().default(false),
+    continueOnBotWarning: z.boolean().default(false),
+    botWarningCooldownDays: z.number().int().min(1).max(30).default(3),
     skipNonPointTasks: z.boolean().default(true),
+    extraOffersDryRun: z.boolean().default(false),
     accountDelay: DelaySchema.default({ min: '1min', max: '3min' }),
     workers: z.object({
         doDailySet: z.boolean(),
         doMorePromotions: z.boolean(),
+        doExtraOffers: z.boolean().default(true),
         doClaimBonusPoints: z.boolean(),
         doPunchCards: z.boolean(),
         doAppPromotions: z.boolean(),
@@ -253,12 +256,15 @@ const defaultConfig: Config = {
     errorDiagnostics: true,
     ensureStreakProtection: true,
     autoClaimPunchcardRewards: false,
-    contintueOnBotWarning: false,
+    continueOnBotWarning: false,
+    botWarningCooldownDays: 3,
     skipNonPointTasks: true,
+    extraOffersDryRun: false,
     accountDelay: { min: '1min', max: '3min' },
     workers: {
         doDailySet: true,
         doMorePromotions: true,
+        doExtraOffers: true,
         doClaimBonusPoints: true,
         doPunchCards: true,
         doAppPromotions: true,
@@ -360,7 +366,19 @@ function fillMissing(data: unknown, defaults: unknown, path = ''): unknown {
 }
 
 export function validateConfig(data: unknown): Config {
-    const filled = fillMissing(data, defaultConfig)
+    // Compatibility: the old misspelled key is still accepted, but never written back.
+    let input = data
+    if (isPlainObject(input)) {
+        const hasNew = Object.prototype.hasOwnProperty.call(input, 'continueOnBotWarning')
+        const legacy = input['contintueOnBotWarning']
+        if (!hasNew && typeof legacy === 'boolean') {
+            console.warn(
+                '[Config] WARN: "contintueOnBotWarning" is deprecated and was read as "continueOnBotWarning"; please rename it.'
+            )
+            input = { ...input, continueOnBotWarning: legacy }
+        }
+    }
+    const filled = fillMissing(input, defaultConfig)
     let result = ConfigSchema.safeParse(filled)
     if (result.success) return result.data as Config
 

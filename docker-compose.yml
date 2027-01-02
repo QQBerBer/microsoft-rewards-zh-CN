@@ -22,9 +22,10 @@ services:
       SKIP_RANDOM_SLEEP: 'false'
       API_MODE: 'true'
       API_TOKEN: '${API_TOKEN}'
-      API_ALLOW_SCHEDULE_WRITE: '${API_ALLOW_SCHEDULE_WRITE:-true}'
-      API_ALLOW_CONFIG_WRITE: '${API_ALLOW_CONFIG_WRITE:-true}'
-      API_ALLOW_CONFIG_REVEAL: '${API_ALLOW_CONFIG_REVEAL:-true}'
+      # 以下三个权限默认关闭（面板默认只读、不显示密钥明文）。需要时在 .env 里显式设为 true 并重启。
+      API_ALLOW_SCHEDULE_WRITE: '${API_ALLOW_SCHEDULE_WRITE:-false}'
+      API_ALLOW_CONFIG_WRITE: '${API_ALLOW_CONFIG_WRITE:-false}'
+      API_ALLOW_CONFIG_REVEAL: '${API_ALLOW_CONFIG_REVEAL:-false}'
     ports:
       - '127.0.0.1:3010:3010'
     healthcheck:
@@ -45,8 +46,13 @@ services:
     depends_on:
       - microsoft-rewards-script
     ports:
-      - '8890:8890'
+      # 默认只绑定宿主机 127.0.0.1，仅本机可访问。
+      # 如需局域网访问：设置 DASHBOARD_BIND_IP=0.0.0.0，并务必同时设置 DASHBOARD_USERNAME 和 DASHBOARD_PASSWORD。
+      - '${DASHBOARD_BIND_IP:-127.0.0.1}:8890:8890'
     environment:
+      # 容器内监听 0.0.0.0 以接收端口映射；对外暴露范围由上面的 ports 决定。
+      HOST: '0.0.0.0'
+      DASHBOARD_CONTAINER: '1'
       CONTROL_API_URL: 'http://microsoft-rewards-script:3010'
       CONTROL_API_TOKEN: '${API_TOKEN}'
       TZ: '${TZ:-Asia/Shanghai}'

@@ -15,6 +15,7 @@ import { IpcLog, Logger } from './logging/Logger'
 import Utils, { isBrowserClosedError } from './util/Utils'
 import { loadAccounts, loadConfig } from './util/Load'
 import { closeSessionStore, loadResolvedRegion, saveResolvedRegion } from './util/SessionStore'
+import { DailyLedger } from './util/DailyLedger'
 import { checkNodeVersion } from './util/Validator'
 import { normalizeCountry, resolveAccountLocale } from './util/Locale'
 import type { AccountLocale } from './util/Locale'
@@ -49,6 +50,8 @@ interface AccountStats {
     collectedPoints: number
     duration: number
     success: boolean
+    skipped?: boolean
+    skippedReason?: string
     error?: string
 }
 
@@ -121,6 +124,7 @@ export class MicrosoftRewardsBot {
     private accounts: Account[]
     private searchManager: SearchManager
     private login = new Login(this)
+    public ledger: DailyLedger
 
     public http!: HttpClient
 
@@ -146,8 +150,32 @@ export class MicrosoftRewardsBot {
             react: new ReactFunc(this)
         }
         this.config = loadConfig()
+        this.ledger = new DailyLedger(this.config.sessionPath)
         this.activeWorkers = this.config.clusters
         this.exitedWorkers = []
+    }
+
+    /** Categories (per account, per Rewards day) that this config can complete. */
+    private plannedCategories(): string[] {
+        const { workers, ensureStreakProtection, experimental, activities } = this.config
+        const cats: string[] = []
+        if (ensureStreakProtection) cats.push('streakProtection')
+        if (workers.doPunchCards) cats.push('punchCardsMobile', 'punchCardsDesktop')
+        if (workers.doActivateSearchPerk) cats.push('activateSearchPerk')
+        if (workers.doVisualSearch) cats.push('visualSearch')
+        if (workers.doDailySet) cats.push('dailySet')
+        if (workers.doMorePromotions) cats.push('morePromotions')
+        if (workers.doExtraOffers && activities.urlReward) cats.push('extraOffers')
+        if (workers.doDesktopAppQuests) cats.push('desktopAppQuests')
+        if (workers.doDailyCheckIn) cats.push('dailyCheckIn')
+        if (workers.doAppPromotions) cats.push('appPromotions')
+        if (workers.doReadToEarn) cats.push('readToEarn')
+        if (workers.doMobileSearch) cats.push('mobileSearch')
+        if (workers.doDesktopSearch) cats.push('desktopSearch')
+        if (workers.doBonusSearches) cats.push('bonusSearch')
+        if (workers.doClaimBonusPoints) cats.push('claimBonusPoints')
+        if (experimental.edgeBrowsing) cats.push('edgeBrowsing')
+        return cats
     }
 
     get isMobile(): boolean {
@@ -354,13 +382,14 @@ export class MicrosoftRewardsBot {
                 this.logger.info(
                     'main',
                     'RUN-END',
-                    `Completed all accounts | accountsProcessed=${allAccountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes}`,
+                    `Completed all accounts | accountsProcessed=${allAccountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes} | skipped=${allAccountStats.filter(s => s.skipped).length}`,
                     'green'
                 )
 
                 await flushAllWebhooks()
 
-                process.exit(hadWorkerFailure ? 1 : 0)
+                const hasWarningSkip = allAccountStats.some(s => s.skippedReason === 'bot-warning' || s.skippedReason === 'bot-warning-cooldown')
+                process.exit(hadWorkerFailure || hasWarningSkip ? 1 : 0)
             }
         }
 
@@ -392,7 +421,8 @@ export class MicrosoftRewardsBot {
                 }
 
                 await flushAllWebhooks()
-                process.exit(0)
+                const hasWarningSkip = stats.some(s => s.skippedReason === 'bot-warning' || s.skippedReason === 'bot-warning-cooldown')
+                process.exit(hasWarningSkip ? 2 : 0)
             } catch (error) {
                 this.logger.error(
                     'main',
@@ -420,6 +450,10 @@ export class MicrosoftRewardsBot {
             this.userData.timezoneOffset = String(new Date().getTimezoneOffset())
 
             try {
+                const ledgerDate = DailyLedger.todayKey()
+                const forceRerun = process.env.RUN_FORCE_RERUN === 'true'
+                const triggerSource = process.env.RUN_TRIGGER_SOURCE || 'direct'
+
                 const cachedRegion =
                     account.geoLocale === 'auto' ? loadResolvedRegion(this.config.sessionPath, accountEmail) : undefined
                 this.accountLocale = resolveAccountLocale(account, cachedRegion)
@@ -431,12 +465,79 @@ export class MicrosoftRewardsBot {
                     'ACCOUNT-START',
                     `Starting account: ${accountEmail} | geoLocale: ${account.geoLocale} | locale: ${this.accountLocale.locale}${
                         cachedRegion ? ` | cachedRegion: ${cachedRegion}` : ''
-                    }`
+                    } | trigger: ${triggerSource}${forceRerun ? ' | forced-rerun: true' : ''}`
                 )
 
                 this.http = new HttpClient(account.proxy, {
                     'Accept-Language': this.accountLocale.acceptLanguage
                 })
+
+                // Persistent bot-warning cooldown: checked BEFORE any login/browser start.
+                const warning = this.ledger.getBotWarning(accountEmail)
+                if (warning?.active && !this.config.continueOnBotWarning) {
+                    const cooldownUntilMs = new Date(warning.cooldownUntil).getTime()
+                    if (Number.isFinite(cooldownUntilMs) && Date.now() < cooldownUntilMs) {
+                        const durationSeconds = ((Date.now() - accountStartTime) / 1000).toFixed(1)
+                        this.logger.warn(
+                            'main',
+                            'BOT-WARNING',
+                            `Account ${accountEmail} is in bot-warning cooldown until ${warning.cooldownUntil} (detected ${warning.detectedAt}). ` +
+                                'Skipped before login. This cooldown is a stop-loss measure only: there is no evidence that waiting alone clears the warning or prevents suspension. ' +
+                                'To release it manually, call POST /bot-warnings/:email/clear with a note.'
+                        )
+                        this.logger.warn(
+                            'main',
+                            'ACCOUNT-SKIP',
+                            `Skipped account: ${accountEmail} | reason=bot-warning-cooldown | cooldownUntil=${warning.cooldownUntil} | durationSeconds=${durationSeconds}`
+                        )
+                        this.ledger.recordRun(accountEmail, ledgerDate, {
+                            source: triggerSource,
+                            forced: forceRerun,
+                            outcome: 'skipped-bot-cooldown'
+                        })
+                        accountStats.push({
+                            email: accountEmail,
+                            initialPoints: 0,
+                            finalPoints: 0,
+                            collectedPoints: 0,
+                            duration: parseFloat(durationSeconds),
+                            success: false,
+                            skipped: true,
+                            skippedReason: 'bot-warning-cooldown',
+                            error: `Bot warning cooldown active until ${warning.cooldownUntil}`
+                        })
+                        continue
+                    }
+                }
+
+                // Idempotency ledger: every category already completed today is skipped;
+                // when nothing is left, skip the account entirely without logging in.
+                const planned = this.plannedCategories()
+                if (!forceRerun && planned.length > 0 && planned.every(cat => this.ledger.isCategoryDone(accountEmail, cat, ledgerDate))) {
+                    const durationSeconds = ((Date.now() - accountStartTime) / 1000).toFixed(1)
+                    this.logger.info(
+                        'main',
+                        'ACCOUNT-SKIP',
+                        `Skipped account: ${accountEmail} | reason=already-completed-today | date=${ledgerDate} | categories=${planned.length} | use POST /start {"forceRerun":true} for a forced rerun (audited)`
+                    )
+                    this.ledger.recordRun(accountEmail, ledgerDate, {
+                        source: triggerSource,
+                        forced: forceRerun,
+                        outcome: 'skipped-already-complete'
+                    })
+                    accountStats.push({
+                        email: accountEmail,
+                        initialPoints: 0,
+                        finalPoints: 0,
+                        collectedPoints: 0,
+                        duration: parseFloat(durationSeconds),
+                        success: true,
+                        skipped: true,
+                        skippedReason: 'already-completed-today'
+                    })
+                    continue
+                }
+                this.ledger.recordRun(accountEmail, ledgerDate, { source: triggerSource, forced: forceRerun })
 
                 const result: AccountRunResult | undefined = await this.Main(account).catch(error => {
                     void this.logger.error(
@@ -462,6 +563,8 @@ export class MicrosoftRewardsBot {
                             collectedPoints: 0,
                             duration: parseFloat(durationSeconds),
                             success: false,
+                            skipped: true,
+                            skippedReason: 'bot-warning',
                             error: 'Microsoft bot-score warning detected'
                         })
 
@@ -527,12 +630,13 @@ export class MicrosoftRewardsBot {
             this.logger.info(
                 'main',
                 'RUN-END',
-                `Completed all accounts | accountsProcessed=${accountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes}`,
+                `Completed all accounts | accountsProcessed=${accountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes} | skipped=${accountStats.filter(s => s.skipped).length}`,
                 'green'
             )
 
             await flushAllWebhooks()
-            process.exit(0)
+            const hasWarningSkip = accountStats.some(s => s.skippedReason === 'bot-warning' || s.skippedReason === 'bot-warning-cooldown')
+            process.exit(hasWarningSkip ? 2 : 0)
         }
 
         return accountStats
@@ -575,6 +679,13 @@ export class MicrosoftRewardsBot {
     async Main(account: Account): Promise<AccountRunResult> {
         const accountEmail = account.email
         this.logger.info('main', 'FLOW', `Starting session for ${accountEmail}`)
+
+        const ledgerDate = DailyLedger.todayKey()
+        const forceRerun = process.env.RUN_FORCE_RERUN === 'true'
+        const done = (category: string): boolean =>
+            !forceRerun && this.ledger.isCategoryDone(accountEmail, category, ledgerDate)
+        const mark = (category: string, meta: { points?: number } = {}): void =>
+            this.ledger.markCategory(accountEmail, category, ledgerDate, meta)
 
         this.accessToken = ''
         this.cookies = { mobile: [], desktop: [] }
@@ -664,14 +775,22 @@ export class MicrosoftRewardsBot {
 
                 if (hasBotScoreWarning) {
                     const availablePoints = data.dashboard.userStatus.availablePoints ?? 0
+                    const warningState = this.ledger.recordBotWarning(accountEmail, {
+                        days: this.config.botWarningCooldownDays,
+                        source: 'dashboard-warning',
+                        note: 'Fraud_UserWarning_BotScore_UX'
+                    })
 
-                    if (!this.config.contintueOnBotWarning) {
+                    if (!this.config.continueOnBotWarning) {
                         this.logger.warn(
                             'main',
                             'BOT-WARNING',
                             `Microsoft Rewards reported Fraud_UserWarning_BotScore_UX for ${accountEmail}. ` +
-                                'This account will be skipped for safety. The preferred action is to stop automation for this account and wait a few days. ' +
-                                'To continue anyway (not recommended), set "contintueOnBotWarning": true.'
+                                `This account will be skipped for safety and persisted in cooldown until ${warningState.cooldownUntil} ` +
+                                `(${this.config.botWarningCooldownDays} day(s)). Next runs will skip it before login. ` +
+                                'Cooldown is a stop-loss measure only - there is no evidence that waiting alone clears the warning or prevents suspension. ' +
+                                'To continue anyway (not recommended), set "continueOnBotWarning": true. ' +
+                                'To release the cooldown manually with an audit note, call POST /bot-warnings/:email/clear.'
                         )
 
                         return {
@@ -684,8 +803,8 @@ export class MicrosoftRewardsBot {
                     this.logger.warn(
                         'main',
                         'BOT-WARNING',
-                        `Microsoft Rewards reported Fraud_UserWarning_BotScore_UX for ${accountEmail}, but contintueOnBotWarning=true. ` +
-                            'Continuing as configured is not recommended; waiting a few days is the preferred action.'
+                        `Microsoft Rewards reported Fraud_UserWarning_BotScore_UX for ${accountEmail}, but "continueOnBotWarning": true is set - continuing anyway (not recommended). ` +
+                            `Warning state was recorded (cooldown until ${warningState.cooldownUntil} if re-enabled). This is a stop-loss record only; it does not guarantee account safety.`
                     )
                 }
 
@@ -766,9 +885,12 @@ export class MicrosoftRewardsBot {
                 let desktopPoints = 0
                 let bonusPoints = 0
 
-                if (this.config.experimental.edgeBrowsing) {
+                if (this.config.experimental.edgeBrowsing && !done('edgeBrowsing')) {
                     edgeBrowsingTask = this.activities
                         .doEdgeBrowsing(data, edgeBrowsingController.signal)
+                        .then(() => {
+                            mark('edgeBrowsing')
+                        })
                         .catch(error => {
                             this.logger.error(
                                 this.isMobile,
@@ -783,17 +905,32 @@ export class MicrosoftRewardsBot {
                         })
                 }
 
+                // Ledger-aware pending flags (per account, Rewards day, category).
+                const pendingMobileSearch = this.config.workers.doMobileSearch && !done('mobileSearch')
+                const pendingDesktopSearch = this.config.workers.doDesktopSearch && !done('desktopSearch')
+                const pendingBonusSearch = doBonus && !done('bonusSearch')
+                const pendingPunchMobile = this.config.workers.doPunchCards && !done('punchCardsMobile')
+                const pendingPunchDesktop = this.config.workers.doPunchCards && !done('punchCardsDesktop')
+                const pendingVisualSearch = doVisualSearch && !done('visualSearch')
+
                 if (fullApi) {
-                    if (this.config.ensureStreakProtection) {
+                    if (this.config.ensureStreakProtection && !done('streakProtection')) {
                         await this.activities.doEnsureStreakProtection()
+                        mark('streakProtection')
                     }
-                    if (this.config.workers.doPunchCards) await this.activities.doPunchCardsMobile(data)
-                    if (this.config.workers.doActivateSearchPerk) await this.activities.doActivateSearchPerk(data)
+                    if (pendingPunchMobile) {
+                        await this.activities.doPunchCardsMobile(data)
+                        mark('punchCardsMobile')
+                    }
+                    if (this.config.workers.doActivateSearchPerk && !done('activateSearchPerk')) {
+                        await this.activities.doActivateSearchPerk(data)
+                        mark('activateSearchPerk')
+                    }
 
                     const plan = await this.searchManager.getSearchPoints()
-                    const doMobileSearch = plan.doMobile
-                    const doDesktopSearch = plan.doDesktop
-                    const desktopBrowserNeeded = this.config.workers.doPunchCards || doVisualSearch
+                    const doMobileSearch = plan.doMobile && pendingMobileSearch
+                    const doDesktopSearch = plan.doDesktop && pendingDesktopSearch
+                    const desktopBrowserNeeded = pendingPunchDesktop || pendingVisualSearch
 
                     if (doDesktopSearch && !desktopBrowserNeeded) {
                         this.cookies.desktop = [...this.cookies.mobile]
@@ -803,45 +940,98 @@ export class MicrosoftRewardsBot {
                     if (desktopBrowserNeeded) {
                         await executionContext.run({ isMobile: false, account }, async () => {
                             desktopSession = await this.createDesktopSession(account)
-                            if (this.config.workers.doPunchCards) await this.activities.doPunchCardsDesktop()
-                            if (doVisualSearch) await this.activities.doVisualSearch(data)
+                            if (pendingPunchDesktop) {
+                                await this.activities.doPunchCardsDesktop()
+                                mark('punchCardsDesktop')
+                            }
+                            if (pendingVisualSearch) {
+                                await this.activities.doVisualSearch(data)
+                                mark('visualSearch')
+                            }
                         })
                         await closeDesktopSession()
                     }
 
-                    if (this.config.workers.doDailySet) await this.activities.doDailySet(data)
-                    if (this.config.workers.doMorePromotions) await this.activities.doMorePromotions(data)
-                    if (this.config.workers.doMorePromotions && this.config.activities.urlReward) await this.activities.doExtraOffers()
-                    if (this.config.workers.doDesktopAppQuests) await this.activities.doDesktopAppQuests()
-                    if (appAvailable && this.config.workers.doDailyCheckIn) await this.activities.doDailyCheckIn()
-                    if (appAvailable && this.config.workers.doAppPromotions && appData)
+                    if (this.config.workers.doDailySet && !done('dailySet')) {
+                        await this.activities.doDailySet(data)
+                        mark('dailySet')
+                    }
+                    if (this.config.workers.doMorePromotions && !done('morePromotions')) {
+                        await this.activities.doMorePromotions(data)
+                        mark('morePromotions')
+                    }
+                    if (this.config.workers.doExtraOffers && this.config.activities.urlReward && !done('extraOffers')) {
+                        await this.activities.doExtraOffers()
+                        mark('extraOffers')
+                    }
+                    if (this.config.workers.doDesktopAppQuests && !done('desktopAppQuests')) {
+                        await this.activities.doDesktopAppQuests()
+                        mark('desktopAppQuests')
+                    }
+                    if (appAvailable && this.config.workers.doDailyCheckIn && !done('dailyCheckIn')) {
+                        await this.activities.doDailyCheckIn()
+                        mark('dailyCheckIn')
+                    }
+                    if (appAvailable && this.config.workers.doAppPromotions && appData && !done('appPromotions')) {
                         await this.activities.doAppPromotions(appData)
-                    if (appAvailable && this.config.workers.doReadToEarn) await this.activities.doReadToEarn()
+                        mark('appPromotions')
+                    }
+                    if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
+                        await this.activities.doReadToEarn()
+                        mark('readToEarn')
+                    }
 
                     if (doMobileSearch) mobilePoints = await this.searchManager.searchMobile(account)
-                    if (doBonus) bonusPoints = await this.searchManager.bonusMobile(account)
+                    if (pendingBonusSearch) bonusPoints = await this.searchManager.bonusMobile(account)
                     if (doDesktopSearch) desktopPoints = await this.searchManager.searchDesktop(account)
                 } else {
-                    if (this.config.ensureStreakProtection) {
+                    if (this.config.ensureStreakProtection && !done('streakProtection')) {
                         await this.activities.doEnsureStreakProtection()
+                        mark('streakProtection')
                     }
-                    if (this.config.workers.doDailySet) await this.activities.doDailySet(data)
-                    if (this.config.workers.doActivateSearchPerk) await this.activities.doActivateSearchPerk(data)
-                    if (this.config.workers.doMorePromotions) await this.activities.doMorePromotions(data)
-                    if (this.config.workers.doMorePromotions && this.config.activities.urlReward) await this.activities.doExtraOffers()
-                    if (this.config.workers.doDesktopAppQuests) await this.activities.doDesktopAppQuests()
-                    if (appAvailable && this.config.workers.doDailyCheckIn) await this.activities.doDailyCheckIn()
-                    if (appAvailable && this.config.workers.doAppPromotions && appData)
+                    if (this.config.workers.doDailySet && !done('dailySet')) {
+                        await this.activities.doDailySet(data)
+                        mark('dailySet')
+                    }
+                    if (this.config.workers.doActivateSearchPerk && !done('activateSearchPerk')) {
+                        await this.activities.doActivateSearchPerk(data)
+                        mark('activateSearchPerk')
+                    }
+                    if (this.config.workers.doMorePromotions && !done('morePromotions')) {
+                        await this.activities.doMorePromotions(data)
+                        mark('morePromotions')
+                    }
+                    if (this.config.workers.doExtraOffers && this.config.activities.urlReward && !done('extraOffers')) {
+                        await this.activities.doExtraOffers()
+                        mark('extraOffers')
+                    }
+                    if (this.config.workers.doDesktopAppQuests && !done('desktopAppQuests')) {
+                        await this.activities.doDesktopAppQuests()
+                        mark('desktopAppQuests')
+                    }
+                    if (appAvailable && this.config.workers.doDailyCheckIn && !done('dailyCheckIn')) {
+                        await this.activities.doDailyCheckIn()
+                        mark('dailyCheckIn')
+                    }
+                    if (appAvailable && this.config.workers.doAppPromotions && appData && !done('appPromotions')) {
                         await this.activities.doAppPromotions(appData)
-                    if (appAvailable && this.config.workers.doReadToEarn) await this.activities.doReadToEarn()
-                    if (this.config.workers.doPunchCards) await this.activities.doPunchCardsMobile(data)
+                        mark('appPromotions')
+                    }
+                    if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
+                        await this.activities.doReadToEarn()
+                        mark('readToEarn')
+                    }
+                    if (pendingPunchMobile) {
+                        await this.activities.doPunchCardsMobile(data)
+                        mark('punchCardsMobile')
+                    }
 
                     const plan = await this.searchManager.getSearchPoints()
-                    const doMobileSearch = plan.doMobile
-                    const doDesktopSearch = plan.doDesktop
+                    const doMobileSearch = plan.doMobile && pendingMobileSearch
+                    const doDesktopSearch = plan.doDesktop && pendingDesktopSearch
 
                     const desktopBrowserNeeded =
-                        this.config.workers.doPunchCards || doVisualSearch || (doDesktopSearch && !apiSearch)
+                        pendingPunchDesktop || pendingVisualSearch || (doDesktopSearch && !apiSearch)
 
                     if (apiSearch && doDesktopSearch && !desktopBrowserNeeded) {
                         this.cookies.desktop = [...this.cookies.mobile]
@@ -851,14 +1041,20 @@ export class MicrosoftRewardsBot {
                     if (parallel && !apiSearch && doMobileSearch && doDesktopSearch) {
                         await executionContext.run({ isMobile: false, account }, async () => {
                             desktopSession = await this.createDesktopSession(account)
-                            if (this.config.workers.doPunchCards) await this.activities.doPunchCardsDesktop()
-                            if (doVisualSearch) await this.activities.doVisualSearch(data)
+                            if (pendingPunchDesktop) {
+                                await this.activities.doPunchCardsDesktop()
+                                mark('punchCardsDesktop')
+                            }
+                            if (pendingVisualSearch) {
+                                await this.activities.doVisualSearch(data)
+                                mark('visualSearch')
+                            }
                         })
 
                         const mobileWork = async (): Promise<[number, number]> => {
                             try {
                                 const searchPoints = await this.searchManager.searchMobile(account)
-                                const extraPoints = doBonus ? await this.searchManager.bonusMobile(account) : 0
+                                const extraPoints = pendingBonusSearch ? await this.searchManager.bonusMobile(account) : 0
                                 return [searchPoints, extraPoints]
                             } finally {
                                 await closeMobileSession()
@@ -877,7 +1073,7 @@ export class MicrosoftRewardsBot {
                         if (apiSearch) await closeMobileSession()
 
                         if (doMobileSearch) mobilePoints = await this.searchManager.searchMobile(account)
-                        if (doBonus) bonusPoints = await this.searchManager.bonusMobile(account)
+                        if (pendingBonusSearch) bonusPoints = await this.searchManager.bonusMobile(account)
 
                         if (!apiSearch) await closeMobileSession()
 
@@ -885,8 +1081,14 @@ export class MicrosoftRewardsBot {
                             await executionContext.run({ isMobile: false, account }, async () => {
                                 desktopSession = await this.createDesktopSession(account)
 
-                                if (this.config.workers.doPunchCards) await this.activities.doPunchCardsDesktop()
-                                if (doVisualSearch) await this.activities.doVisualSearch(data)
+                                if (pendingPunchDesktop) {
+                                    await this.activities.doPunchCardsDesktop()
+                                    mark('punchCardsDesktop')
+                                }
+                                if (pendingVisualSearch) {
+                                    await this.activities.doVisualSearch(data)
+                                    mark('visualSearch')
+                                }
                                 if (doDesktopSearch && !apiSearch) {
                                     desktopPoints = await this.searchManager.searchDesktop(account)
                                 }
@@ -900,6 +1102,11 @@ export class MicrosoftRewardsBot {
                     }
                 }
 
+                // Mark search categories only after the branch completed without throwing.
+                if (pendingMobileSearch) mark('mobileSearch', { points: mobilePoints })
+                if (pendingDesktopSearch) mark('desktopSearch', { points: desktopPoints })
+                if (pendingBonusSearch) mark('bonusSearch', { points: bonusPoints })
+
                 this.logger.info(
                     'main',
                     'SEARCH-MANAGER',
@@ -908,7 +1115,10 @@ export class MicrosoftRewardsBot {
                     }`
                 )
 
-                if (this.config.workers.doClaimBonusPoints) await this.activities.doClaimBonusPoints()
+                if (this.config.workers.doClaimBonusPoints && !done('claimBonusPoints')) {
+                    await this.activities.doClaimBonusPoints()
+                    mark('claimBonusPoints')
+                }
 
                 if (edgeBrowsingTask) {
                     if (!edgeBrowsingFinished) {

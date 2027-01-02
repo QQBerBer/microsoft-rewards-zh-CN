@@ -176,8 +176,10 @@ curl --request POST \
 | `errorDiagnostics` | 布尔值 | `false` | 把错误和未知登录页面的诊断信息保存到 `diagnostics/` | `CONFIG_ERROR_DIAGNOSTICS` |
 | `ensureStreakProtection` | 布尔值 | `true` | 确保连续记录保护已开启 | `CONFIG_ENSURE_STREAK_PROTECTION` |
 | `autoClaimPunchcardRewards` | 布尔值 | `false` | 自动领取已完成的打卡奖励 | `CONFIG_AUTO_CLAIM_PUNCHCARD_REWARDS` |
-| `contintueOnBotWarning` | 布尔值 | `false` | 收到微软机器人评分警告后仍继续（不推荐） | `CONFIG_CONTINTUE_ON_BOT_WARNING` |
+| `continueOnBotWarning` | 布尔值 | `false` | 收到微软机器人评分警告后仍继续（不推荐）；旧拼写 `contintueOnBotWarning` 仍兼容读取并提示改名 | `CONFIG_CONTINUE_ON_BOT_WARNING`（旧 `CONFIG_CONTINTUE_ON_BOT_WARNING` 兼容） |
+| `botWarningCooldownDays` | 数字 | `3` | 记录到机器人警告后，冷却期内该账号在登录前就被跳过（1–30 天；仅为止损，不保证解除警告或避免封号） | `CONFIG_BOT_WARNING_COOLDOWN_DAYS` |
 | `skipNonPointTasks` | 布尔值 | `true` | 跳过不奖励积分的任务 | `CONFIG_SKIP_NON_POINT_TASKS` |
+| `extraOffersDryRun` | 布尔值 | `false` | 只把 `/earn` 页上符合条件的补充活动列进日志，不实际上报；抓取页面仍需登录，不是零风险 | `CONFIG_EXTRA_OFFERS_DRY_RUN` |
 | `accountDelay.min` | 字符串 | `"1min"` | 开始下一个账号前的最短延迟 | `CONFIG_ACCOUNT_DELAY_MIN` |
 | `accountDelay.max` | 字符串 | `"3min"` | 开始下一个账号前的最长延迟 | `CONFIG_ACCOUNT_DELAY_MAX` |
 | `searchOnBingLocalQueries` | 布尔值 | `false` | 探索必应（ExploreOnBing）使用本地查询列表 | `CONFIG_SEARCH_ON_BING_LOCAL` |
@@ -190,6 +192,7 @@ curl --request POST \
 | `workers.doDailySet` | 布尔值 | `true` | 完成每日任务 | `CONFIG_WORKER_DAILY_SET` |
 | `workers.doClaimBonusPoints` | 布尔值 | `true` | 领取奖励积分 | `CONFIG_WORKER_CLAIM_BONUS_POINTS` |
 | `workers.doMorePromotions` | 布尔值 | `true` | 完成「更多活动」 | `CONFIG_WORKER_MORE_PROMOTIONS` |
+| `workers.doExtraOffers` | 布尔值 | `true` | 每日任务之后再扫一遍 `/earn` 页上的其它日常活动（独立开关，安全模式只上报已知类型 11，未知类型跳过并记录，不猜类型） | `CONFIG_WORKER_EXTRA_OFFERS` |
 | `workers.doPunchCards` | 布尔值 | `true` | 完成打卡任务 | `CONFIG_WORKER_PUNCH_CARDS` |
 | `workers.doAppPromotions` | 布尔值 | `true` | 完成应用推广 | `CONFIG_WORKER_APP_PROMOTIONS` |
 | `workers.doDesktopAppQuests` | 布尔值 | `true` | 完成桌面版奖励应用的每周专属任务（本仓库新增） | 无，直接改 `config.json` |

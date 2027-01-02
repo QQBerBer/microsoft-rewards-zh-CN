@@ -112,17 +112,119 @@ export function loadConfigSafe(projectRoot) {
     return null
 }
 
+/**
+ * Config redaction is allowlist-based (default-deny): only fields explicitly
+ * known to be non-sensitive are returned in clear text; every other leaf
+ * (including any future fields) is masked as ***REDACTED***.
+ */
+const MASK = '***REDACTED***'
+
+const PUBLIC_TOP_LEVEL_PRIMITIVES = new Set([
+    'sessionPath',
+    'headless',
+    'clusters',
+    'errorDiagnostics',
+    'ensureStreakProtection',
+    'autoClaimPunchcardRewards',
+    'continueOnBotWarning',
+    'contintueOnBotWarning',
+    'botWarningCooldownDays',
+    'skipNonPointTasks',
+    'extraOffersDryRun',
+    'searchOnBingLocalQueries',
+    'globalTimeout',
+    'debugLogs'
+])
+
+const PUBLIC_DELAY_KEYS = new Set(['min', 'max'])
+
+const PUBLIC_SEARCH_SETTING_PRIMITIVES = new Set([
+    'scrollRandomResults',
+    'clickRandomResults',
+    'runOnZeroPoints',
+    'maxBonusSearches',
+    'parallelSearching',
+    'clusterSearch',
+    'searchResultVisitTime'
+])
+
+const PUBLIC_SEARCH_SETTING_ARRAYS = new Set(['queryEngines'])
+const PUBLIC_LOG_FILTER_FIELDS = new Set(['enabled', 'mode', 'levels', 'keywords', 'regexPatterns'])
+const PUBLIC_WEBHOOK_NON_SECRET_FIELDS = new Set(['enabled', 'title', 'tags', 'priority'])
+
+function isLogFilterPath(segments) {
+    if (segments[0] === 'consoleLogFilter') return segments.length === 2 && PUBLIC_LOG_FILTER_FIELDS.has(segments[1])
+    if (segments[0] === 'webhook' && segments[1] === 'webhookLogFilter') {
+        return segments.length === 3 && PUBLIC_LOG_FILTER_FIELDS.has(segments[2])
+    }
+    return false
+}
+
+function isPublicConfigLeaf(segments, value) {
+    if (!segments.length) return false
+    const [head, second, third] = segments
+
+    // Only primitives (or allowlisted string arrays) are ever returned in the clear.
+    if (Array.isArray(value)) {
+        const allStrings = value.every(item => typeof item === 'string')
+        if (!allStrings) return false
+        if (segments.length === 1) return false
+        if (segments.length === 2) {
+            if (head === 'searchSettings' && PUBLIC_SEARCH_SETTING_ARRAYS.has(second)) return true
+            if (head === 'consoleLogFilter' && (second === 'levels' || second === 'keywords' || second === 'regexPatterns'))
+                return true
+        }
+        if (segments.length === 3 && head === 'webhook' && second === 'webhookLogFilter') {
+            return third === 'levels' || third === 'keywords' || third === 'regexPatterns'
+        }
+        if (segments.length === 3 && head === 'webhook' && second === 'ntfy' && third === 'tags') return true
+        return false
+    }
+
+    if (typeof value === 'object' && value !== null) return false // objects are traversed by caller
+
+    if (segments.length === 1) return PUBLIC_TOP_LEVEL_PRIMITIVES.has(head) && typeof value !== 'object'
+    if (segments.length === 2) {
+        if (head === 'accountDelay') return PUBLIC_DELAY_KEYS.has(second)
+        if (head === 'workers' || head === 'activities' || head === 'experimental') return typeof value === 'boolean'
+        if (head === 'searchSettings') return PUBLIC_SEARCH_SETTING_PRIMITIVES.has(second) && typeof value !== 'object'
+        if (head === 'proxy') return (second === 'queryEngine' || second === 'ignoreCertificateErrors') && typeof value === 'boolean'
+        if (head === 'consoleLogFilter') return PUBLIC_LOG_FILTER_FIELDS.has(second) && typeof value !== 'object'
+        return false
+    }
+    if (segments.length === 3) {
+        if (head === 'searchSettings' && (second === 'searchDelay' || second === 'readDelay')) {
+            return PUBLIC_DELAY_KEYS.has(third) && typeof value !== 'object'
+        }
+        if (head === 'consoleLogFilter') return PUBLIC_LOG_FILTER_FIELDS.has(second) && typeof value !== 'object' // unreachable depth guard
+        if (head === 'webhook') {
+            if (second === 'webhookLogFilter') return PUBLIC_LOG_FILTER_FIELDS.has(third) && typeof value !== 'object'
+            if (second === 'discord' || second === 'ntfy' || second === 'telegram') {
+                return PUBLIC_WEBHOOK_NON_SECRET_FIELDS.has(third) && typeof value !== 'object'
+            }
+        }
+        return false
+    }
+    return false
+}
+
+function redactValue(value, segments) {
+    if (Array.isArray(value)) {
+        if (isPublicConfigLeaf(segments, value)) return [...value]
+        return MASK
+    }
+    if (value && typeof value === 'object') {
+        const out = {}
+        for (const [key, item] of Object.entries(value)) {
+            out[key] = redactValue(item, [...segments, key])
+        }
+        // Unknown empty objects are harmless; unknown non-empty branches are masked leaf by leaf.
+        return out
+    }
+    return isPublicConfigLeaf(segments, value) ? value : MASK
+}
+
 export function redactSecrets(config) {
     if (!config || typeof config !== 'object') return config
-    const clone = structuredClone(config)
-    const mask = '***REDACTED***'
-    const wh = clone.webhook
-    if (wh && typeof wh === 'object') {
-        if (wh.discord?.url) wh.discord.url = mask
-        if (wh.ntfy?.url) wh.ntfy.url = mask
-        if (wh.ntfy?.token) wh.ntfy.token = mask
-        if (wh.telegram?.botToken) wh.telegram.botToken = mask
-        if (wh.telegram?.chatId) wh.telegram.chatId = mask
-    }
-    return clone
+    return redactValue(structuredClone(config), [])
 }

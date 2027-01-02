@@ -60,15 +60,16 @@ function sleep(ms) {
 }
 
 function buildStartBody() {
+    const body = { trigger: process.env.RUN_TRIGGER_SOURCE || 'container-cron' }
     try {
         const schedule = readSchedule(projectRoot)
         if (schedule.excludedAccountIndexes?.length) {
-            return { excludedAccountIndexes: schedule.excludedAccountIndexes }
+            body.excludedAccountIndexes = schedule.excludedAccountIndexes
         }
     } catch (err) {
         console.warn(`[trigger] Could not read schedule.json, running with all accounts: ${err.message}`)
     }
-    return {}
+    return body
 }
 
 let ready = false

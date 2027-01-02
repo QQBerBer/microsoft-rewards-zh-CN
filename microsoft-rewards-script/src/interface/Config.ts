@@ -5,8 +5,10 @@ export interface Config {
     errorDiagnostics: boolean
     ensureStreakProtection: boolean
     autoClaimPunchcardRewards: boolean
-    contintueOnBotWarning: boolean
+    continueOnBotWarning: boolean
+    botWarningCooldownDays: number
     skipNonPointTasks: boolean
+    extraOffersDryRun: boolean
     accountDelay: ConfigDelay
     workers: ConfigWorkers
     activities: ConfigActivities
@@ -58,6 +60,7 @@ export interface ConfigProxy {
 export interface ConfigWorkers {
     doDailySet: boolean
     doMorePromotions: boolean
+    doExtraOffers: boolean
     doClaimBonusPoints: boolean
     doPunchCards: boolean
     doAppPromotions: boolean
