@@ -116,7 +116,7 @@ export const ConfigSchema = z.object({
     workers: z.object({
         doDailySet: z.boolean(),
         doMorePromotions: z.boolean(),
-        doExtraOffers: z.boolean().default(true),
+        doExtraOffers: z.boolean().default(false),
         doClaimBonusPoints: z.boolean(),
         doPunchCards: z.boolean(),
         doAppPromotions: z.boolean(),
@@ -264,7 +264,7 @@ const defaultConfig: Config = {
     workers: {
         doDailySet: true,
         doMorePromotions: true,
-        doExtraOffers: true,
+        doExtraOffers: false,
         doClaimBonusPoints: true,
         doPunchCards: true,
         doAppPromotions: true,

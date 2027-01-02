@@ -10,7 +10,8 @@
 > - 默认不再发送 CORS 跨域响应头：`API_CORS_ORIGIN` 留空即仅同源访问，只有显式配置具体来源才发送；填 `*` 启动时会打印 WARN。
 > - 没设置 `API_TOKEN` 时拒绝监听非回环地址（启动即 ERROR 退出）；已设置 token 时所有接口（含 `/health`、`/events`）都需要令牌。
 > - 启动时若发现旧 `.env` 里 `API_ALLOW_CONFIG_WRITE` / `API_ALLOW_SCHEDULE_WRITE` / `API_ALLOW_CONFIG_REVEAL` / `API_ALLOW_ENV_OVERRIDES` 为 `true`，会打印 WARN 列出生效项提醒核对（同时写入面板日志缓冲区），不会自动修改配置。
-> - 非回环监听时 `API_TOKEN` 为空或过弱（少于 16 个字符、重复字符、常见弱口令）会拒绝启动；回环地址弱令牌启动时告警并写入面板日志。
+> - 非回环监听时 `API_TOKEN` 为空或过弱（少于 32 个字符、重复字符/重复子串、连续顺序数字或字母、常见弱口令）会拒绝启动；回环地址弱令牌启动时告警并写入面板日志。旧 `.env` 中不足 32 位的令牌在非回环监听时升级后会被拒绝，请先更换长随机令牌。
+> - `schedule.json` 覆盖 `CRON_SCHEDULE` 的告警也会写入面板日志缓冲区。
 > - `GET /bot-warnings` 与 `POST /bot-warnings/{邮箱}/clear` 读写 `run-ledger.json` 时，遇到损坏或结构异常的文件会返回 500 并拒绝覆盖（不再当作空台账）；清除冷却的写操作与脚本共用同一个 `.lock` 文件锁。
 
 A small, dependency-free HTTP API that lets a dashboard or another local tool

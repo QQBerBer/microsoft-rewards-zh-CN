@@ -17,7 +17,7 @@
         "doDailySet": true,
         "doClaimBonusPoints": true,
         "doMorePromotions": true,
-        "doExtraOffers": true,
+        "doExtraOffers": false,
         "doPunchCards": true,
         "doAppPromotions": true,
         "doDesktopAppQuests": true,

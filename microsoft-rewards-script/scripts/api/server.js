@@ -124,10 +124,53 @@ const COMMON_WEAK_TOKENS = new Set([
     '12345678',
     '1234567890'
 ])
+const MIN_TOKEN_LENGTH = 32
+function hasRepeatedSubstring(token) {
+    for (let size = 1; size <= Math.floor(token.length / 2); size++) {
+        if (token.length % size !== 0) continue
+        const unit = token.slice(0, size)
+        if (unit.repeat(token.length / size) === token) return true
+    }
+    return false
+}
+function hasLongSequentialRun(token) {
+    const lower = token.toLowerCase()
+    let run = 1
+    for (let i = 1; i < lower.length; i++) {
+        const prev = lower[i - 1]
+        const cur = lower[i]
+        const prevCode = prev.charCodeAt(0)
+        const curCode = cur.charCodeAt(0)
+        const prevDigit = prev >= '0' && prev <= '9'
+        const curDigit = cur >= '0' && cur <= '9'
+        const prevAlpha = prev >= 'a' && prev <= 'z'
+        const curAlpha = cur >= 'a' && cur <= 'z'
+        let asc = false
+        let desc = false
+        if (prevDigit && curDigit) {
+            const a = prevCode - 48
+            const b = curCode - 48
+            asc = b === (a + 1) % 10
+            desc = b === (a + 9) % 10
+        } else if (prevAlpha && curAlpha) {
+            asc = curCode === prevCode + 1 || (prev === 'z' && cur === 'a')
+            desc = curCode === prevCode - 1 || (prev === 'a' && cur === 'z')
+        }
+        if (asc || desc) {
+            run++
+            if (run >= 8) return true
+        } else {
+            run = 1
+        }
+    }
+    return false
+}
 function tokenLooksWeak(token) {
     if (typeof token !== 'string') return true
-    if (token.length < 16) return true
+    if (token.length < MIN_TOKEN_LENGTH) return true
     if (/^(.)\1+$/.test(token)) return true
+    if (hasRepeatedSubstring(token)) return true
+    if (hasLongSequentialRun(token)) return true
     if (COMMON_WEAK_TOKENS.has(token.toLowerCase())) return true
     return false
 }
@@ -179,7 +222,7 @@ if (!HOST_IS_LOOPBACK && !TOKEN) {
 if (!HOST_IS_LOOPBACK && TOKEN && tokenLooksWeak(TOKEN)) {
     log(
         'ERROR',
-        `Refusing to listen on non-loopback address ${HOST} with a weak API_TOKEN (length=${TOKEN.length}). Use at least 16 random characters, e.g. 32-byte hex from: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))".`
+        `Refusing to listen on non-loopback address ${HOST} with a weak API_TOKEN (length=${TOKEN.length}). Use at least ${MIN_TOKEN_LENGTH} random characters (32-byte hex recommended), not repeated substrings or sequential digits/letters, e.g. node -e "console.log(require('crypto').randomBytes(32).toString('hex'))".`
     )
     process.exit(1)
 }
@@ -1086,7 +1129,7 @@ server.listen(PORT, HOST, () => {
         log('WARN', message)
         pm.note('warn', message)
     } else if (tokenLooksWeak(TOKEN)) {
-        const message = `API_TOKEN looks weak (length=${TOKEN.length}). Prefer at least 16 random characters (32-byte hex recommended); non-loopback binding now refuses weak tokens.`
+        const message = `API_TOKEN looks weak (length=${TOKEN.length}). Use at least ${MIN_TOKEN_LENGTH} random characters (32-byte hex recommended), avoiding repeated substrings and sequential digits/letters; non-loopback binding refuses weak tokens.`
         log('WARN', message)
         pm.note('warn', message)
     }
@@ -1096,10 +1139,9 @@ server.listen(PORT, HOST, () => {
         if (sched.source === 'override') {
             const envCron = (process.env.CRON_SCHEDULE || '').trim()
             if (envCron && envCron !== sched.cron) {
-                log(
-                    'WARN',
-                    `schedule.json (${sched.enabled ? sched.cron : 'disabled'}) overrides CRON_SCHEDULE (${envCron}). Change the schedule via /schedule or the dashboard instead of .env.`
-                )
+                const message = `schedule.json (${sched.enabled ? sched.cron : 'disabled'}) overrides CRON_SCHEDULE (${envCron}). Change the schedule via /schedule or the dashboard instead of .env.`
+                log('WARN', message)
+                pm.note('warn', message)
             } else {
                 log('INFO', 'Schedule source: schedule.json override (container cron follows it).')
             }

@@ -14,9 +14,9 @@
 > **本仓库相对上游补充的运行行为**
 > - **每日完成台账**：每个账号当天已完成的类别记录在 `sessions/run-ledger.json`。同一天被容器 cron、面板定时、补跑、手动等多个入口重复触发时，只补未完成的类别；全部完成则跳过该账号且不再登录。只有确认成功的类别才会记为完成：活动返回失败、不支持或被配置禁用、本次得分为 0、`extraOffersDryRun` 只列清单、或 Daily Set 数据缺失都不会标记完成，下次触发会继续补做（当天改配置启用禁用的活动后也会补做）。搜索必须复读配额确认剩余为 0 才算完成，只完成一部分或复读失败不标记；搜索配额本来就为 0 时直接记为完成，不再每次重新登录。Read to Earn / App 签到按 App 返回的当日剩余积分确认，只读一部分中断不算成功，剩余为 0 时不重复发请求。待领积分 `claimable_points` 字段缺失按未知处理，不作为 0 标记完成，重试只累加本次新增积分。台账写入带文件锁防并发覆盖；如果 `run-ledger.json` 损坏（非法 JSON 或结构异常），原文件会备份为 `run-ledger.json.corrupt-<时间戳>`，脚本拒绝运行任何账号并以退出码 2 结束，不会悄悄重建覆盖。`POST /start`、`POST /restart` 带 `{"forceRerun": true}` 可强制整天重跑，强制操作会写入台账审计。
 > - **机器人警告冷却**：收到 `Fraud_UserWarning_BotScore_UX` 后按账号持久化冷却截止时间（`botWarningCooldownDays`，默认 3 天），冷却期内下次运行在登录前就跳过该账号，整轮以非 0 退出码结束并发出 warn 级日志。冷却仅是止损，没有证据表明等待几天就一定能解除警告或避免封号；`POST /bot-warnings/:email/clear`（带 `{"note":"原因"}`）可手动解除并留痕。
-> - **补充活动安全模式**：`workers.doExtraOffers` 独立开关（默认开），只上报已知类型（11 = url 奖励）的 `/earn` 活动，缺失或未知类型跳过并记录日志，不再猜测类型；新装默认 `extraOffersDryRun=true`，只列清单不实际上报（仍需登录抓取页面，不是零风险；已有配置里显式写的值不变），确认要上报再改成 `false`；上报后分次复查余额确认到账。
+> - **补充活动安全模式**：`workers.doExtraOffers` 独立开关，新装默认关闭，需要时显式打开；打开后只上报已知类型（11 = url 奖励）的 `/earn` 活动，缺失或未知类型跳过并记录日志，不再猜测类型；新装默认 `extraOffersDryRun=true`，只列清单不实际上报（仍需登录抓取页面，不是零风险；已有配置里显式写的值不变），确认要上报再改成 `false`；上报后分次复查余额确认到账。
 > - **完成判定更严格**：活动必须确认成功才写入当天台账；不支持或被配置禁用的活动不算成功（当天改配置启用后下次触发仍会补做）。搜索必须复读配额确认剩余为 0 才算完成，只完成一部分或复读失败都不标记；配额本来就为 0 时直接记为完成，避免每次重新登录。Read to Earn / App 签到按 App 返回的当日剩余积分确认，读一半中断不算成功，剩余为 0 时不重复发请求。待领积分字段 `claimable_points` 缺失时不再按 0 处理，重试只累加本次新增积分，不重复计数。
-> - **配置与接口**：`contintueOnBotWarning` 已改名 `continueOnBotWarning`，旧拼写仍可读取但会提示改名；`GET /config` 的脱敏改为白名单默认拒绝，未知字段一律 `***REDACTED***`；三个 `API_ALLOW_*` 权限默认均为 `false`，需要到 `.env` 里显式开启（旧 `.env` 里仍为 `true` 的，控制接口启动时会打印 WARN 并写入面板日志提醒，不会自动改动配置）；控制接口没设置 `API_TOKEN` 或令牌过短/过弱时拒绝绑定任何非回环地址（启动即退出），回环地址弱令牌只告警；`API_CORS_ORIGIN` 默认留空、不发送跨域响应头，只有显式配置来源才开启。
+> - **配置与接口**：`contintueOnBotWarning` 已改名 `continueOnBotWarning`，旧拼写仍可读取但会提示改名；`GET /config` 的脱敏改为白名单默认拒绝，未知字段一律 `***REDACTED***`；三个 `API_ALLOW_*` 权限默认均为 `false`，需要到 `.env` 里显式开启（旧 `.env` 里仍为 `true` 的，控制接口启动时会打印 WARN 并写入面板日志提醒，不会自动改动配置）；控制接口没设置 `API_TOKEN` 或令牌少于 32 位/含重复子串/连续顺序字符/常见弱口令时拒绝绑定任何非回环地址（启动即退出），回环地址弱令牌只告警；旧 `.env` 里不足 32 位的令牌在非回环监听时升级后会拒绝启动，请先更换并同步面板令牌；`API_CORS_ORIGIN` 默认留空、不发送跨域响应头，只有显式配置来源才开启。
 
 ---
 
@@ -200,7 +200,7 @@ curl --request POST \
 | `workers.doDailySet` | 布尔值 | `true` | 完成每日任务 | `CONFIG_WORKER_DAILY_SET` |
 | `workers.doClaimBonusPoints` | 布尔值 | `true` | 领取奖励积分 | `CONFIG_WORKER_CLAIM_BONUS_POINTS` |
 | `workers.doMorePromotions` | 布尔值 | `true` | 完成「更多活动」 | `CONFIG_WORKER_MORE_PROMOTIONS` |
-| `workers.doExtraOffers` | 布尔值 | `true` | 每日任务之后再扫一遍 `/earn` 页上的其它日常活动（独立开关，安全模式只上报已知类型 11，未知类型跳过并记录，不猜类型） | `CONFIG_WORKER_EXTRA_OFFERS` |
+| `workers.doExtraOffers` | 布尔值 | `false`（新装默认） | 每日任务之后再扫一遍 `/earn` 页上的其它日常活动（独立开关，新装默认关闭，需要时显式打开；安全模式只上报已知类型 11，未知类型跳过并记录，不猜类型；已有配置里显式写的值不变） | `CONFIG_WORKER_EXTRA_OFFERS` |
 | `workers.doPunchCards` | 布尔值 | `true` | 完成打卡任务 | `CONFIG_WORKER_PUNCH_CARDS` |
 | `workers.doAppPromotions` | 布尔值 | `true` | 完成应用推广 | `CONFIG_WORKER_APP_PROMOTIONS` |
 | `workers.doDesktopAppQuests` | 布尔值 | `true` | 完成桌面版奖励应用的每周专属任务（本仓库新增） | 无，直接改 `config.json` |
