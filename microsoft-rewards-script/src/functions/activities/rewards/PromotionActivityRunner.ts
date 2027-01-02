@@ -42,20 +42,19 @@ export class PromotionActivityRunner extends BaseActivity {
                 'ACTIVITY',
                 `Skipped activity "${promotion.title}" | offerId=${offerId} | reason=unsupported type "${
                     promotion.promotionType
-                }"`
+                }" - NOT confirmed complete; will retry next trigger`
             )
-            // Unsupported by this script, not a failure of an attempted step.
-            return true
+            return false
         }
 
         const isSearchOnBing = name.includes('exploreonbing')
         if (isSearchOnBing && !this.bot.config.activities.searchOnBing) {
             this.logDisabled('SearchOnBing', offerId)
-            return true
+            return false
         }
         if (!isSearchOnBing && !this.bot.config.activities.urlReward) {
             this.logDisabled('UrlReward', offerId)
-            return true
+            return false
         }
 
         if (isSearchOnBing) {
@@ -80,7 +79,7 @@ export class PromotionActivityRunner extends BaseActivity {
         this.bot.logger.info(
             this.bot.isMobile,
             'ACTIVITY',
-            `Skipping "${activity}" (disabled in config) | offerId=${offerId}`
+            `Skipping "${activity}" (disabled in config) | offerId=${offerId} - NOT confirmed complete; enabling it later today will still process it on the next trigger`
         )
     }
 }

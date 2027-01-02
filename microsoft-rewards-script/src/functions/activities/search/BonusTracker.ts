@@ -15,6 +15,9 @@ export class BonusTracker implements SearchTracker {
 
     public offerLost = false
 
+    /** Why prepare() returned false, so the caller can tell "no offer" from "failed". */
+    public state: 'idle' | 'running' | 'no-offer' | 'failed' | 'disabled' = 'idle'
+
     private offerId = ''
     private max = 0
     private current = 0
@@ -29,6 +32,7 @@ export class BonusTracker implements SearchTracker {
 
     async prepare(): Promise<boolean> {
         if (this.maxSearches <= 0) {
+            this.state = 'disabled'
             this.bot.logger.info(this.isMobile, this.context, 'maxBonusSearches is 0, skipping bonus farming')
             return false
         }
@@ -37,6 +41,7 @@ export class BonusTracker implements SearchTracker {
         try {
             dashboard = (await this.bot.browser.func.getDashboardData()).dashboard
         } catch (error) {
+            this.state = 'failed'
             this.bot.logger.warn(
                 this.isMobile,
                 this.context,
@@ -47,6 +52,7 @@ export class BonusTracker implements SearchTracker {
 
         const offer = this.findSearchBonusOffer(dashboard)
         if (!offer) {
+            this.state = 'no-offer'
             this.bot.logger.info(this.isMobile, this.context, 'No active search-bonus offer in the dashboard, skipping')
             return false
         }
@@ -56,6 +62,7 @@ export class BonusTracker implements SearchTracker {
         this.current = offer.pointProgress
         this.balance = dashboard.userStatus.availablePoints
         this.started = true
+        this.state = 'running'
 
         this.bot.logger.info(
             this.isMobile,

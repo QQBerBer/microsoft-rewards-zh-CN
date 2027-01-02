@@ -1,7 +1,9 @@
 import { BaseActivity } from '../BaseActivity'
+import { parseClaimablePoints } from '../../../util/ActivityConfirmation'
 
 interface ClaimableState {
-    claimable: number
+    /** null when the field is missing or unreadable - never silently treated as 0. */
+    claimable: number | null
     breakdown: string | null
     availablePoints: number | null
 }
@@ -13,7 +15,7 @@ export class ClaimBonusPoints extends BaseActivity {
             const dashboard = data.dashboard as unknown as Record<string, any>
             const promotion = dashboard.pointClaimCardPromotion ?? dashboard.pointClaimBannerPromotion
             const attributes = (promotion?.attributes ?? {}) as Record<string, any>
-            const claimable = Number(attributes.claimable_points ?? 0)
+            const claimable = parseClaimablePoints(attributes)
             const breakdownRaw = attributes.claimable_points_breakdown
             const breakdown =
                 typeof breakdownRaw === 'string'
@@ -23,7 +25,7 @@ export class ClaimBonusPoints extends BaseActivity {
                       : null
 
             return {
-                claimable: Number.isFinite(claimable) ? claimable : 0,
+                claimable,
                 breakdown,
                 availablePoints:
                     typeof data.dashboard.userStatus?.availablePoints === 'number'
@@ -40,7 +42,12 @@ export class ClaimBonusPoints extends BaseActivity {
         }
     }
 
-    /** @returns true only when pending points are confirmed cleared (or there were none to begin with). */
+    /**
+     * @returns true only when pending points are confirmed cleared (claimable_points is a
+     * readable number <= 0), or there were none to begin with. Missing fields, unreadable
+     * state and partial claims stay pending; balance gains are counted incrementally so a
+     * retry never double-counts the same points.
+     */
     public async claimBonusPoints(): Promise<boolean> {
         const actionId = this.bot.nextActions.reportClaimAllPoints
         const oldBalance = this.bot.userData.currentPoints
@@ -68,9 +75,15 @@ export class ClaimBonusPoints extends BaseActivity {
                 'CLAIM-BONUS-POINTS',
                 'Could not read the claimable-points state - try once and verify result'
             )
+        } else if (before.claimable === null) {
+            this.bot.logger.warn(
+                this.bot.isMobile,
+                'CLAIM-BONUS-POINTS',
+                'claimable_points field is missing or unreadable in the dashboard response - refusing to treat it as 0; will try once and verify'
+            )
         }
 
-        if (before && before.claimable <= 0) {
+        if (before && before.claimable !== null && before.claimable <= 0) {
             this.bot.logger.info(
                 this.bot.isMobile,
                 'CLAIM-BONUS-POINTS',
@@ -80,7 +93,7 @@ export class ClaimBonusPoints extends BaseActivity {
             return true
         }
 
-        if (before) {
+        if (before && before.claimable !== null) {
             this.bot.logger.info(
                 this.bot.isMobile,
                 'CLAIM-BONUS-POINTS',
@@ -88,10 +101,13 @@ export class ClaimBonusPoints extends BaseActivity {
             )
         }
 
-        const maxAttempts = before ? 3 : 1
+        // Only retry when the pending amount is readable; an unreadable state gets one blind attempt.
+        const maxAttempts = before && before.claimable !== null ? 3 : 1
 
         try {
             let lastStatus = 0
+            let lastBalance = oldBalance
+            let totalGained = 0
 
             for (let attempt = 1; attempt <= maxAttempts; attempt++) {
                 const { status, acknowledged } = await this.bot.browser.func.reportServerAction(actionId, [])
@@ -100,35 +116,48 @@ export class ClaimBonusPoints extends BaseActivity {
 
                 const after = await this.readClaimableState()
                 const newBalance = after?.availablePoints ?? (await this.bot.browser.func.getCurrentPoints())
-                const gainedPoints = newBalance - oldBalance
+                // Count only the incremental gain since the previous attempt, never the
+                // whole delta from the starting balance again.
+                const gainedNow = newBalance - lastBalance
+                if (gainedNow > 0) {
+                    this.bot.userData.currentPoints = newBalance
+                    this.bot.userData.gainedPoints = (this.bot.userData.gainedPoints ?? 0) + gainedNow
+                    totalGained += gainedNow
+                    lastBalance = newBalance
+                } else if (gainedNow < 0) {
+                    lastBalance = newBalance
+                }
 
                 this.bot.logger.debug(
                     this.bot.isMobile,
                     'CLAIM-BONUS-POINTS',
                     `Attempt ${attempt}/${maxAttempts} | status=${status} | acknowledged=${acknowledged} | remaining=${
-                        after ? after.claimable : 'unknown'
-                    } | previousBalance=${oldBalance} | currentBalance=${newBalance} | pointsGained=${gainedPoints}`
+                        after && after.claimable !== null ? after.claimable : 'unknown'
+                    } | previousBalance=${oldBalance} | currentBalance=${newBalance} | gainedNow=${Math.max(0, gainedNow)} | totalGained=${totalGained}`
                 )
 
-                if (gainedPoints > 0) {
-                    this.bot.userData.currentPoints = newBalance
-                    this.bot.userData.gainedPoints = (this.bot.userData.gainedPoints ?? 0) + gainedPoints
+                if (!after || after.claimable === null) {
+                    this.bot.logger.warn(
+                        this.bot.isMobile,
+                        'CLAIM-BONUS-POINTS',
+                        `Could not read claimable_points after attempt ${attempt} - cannot confirm the pending points are cleared; not marking complete`
+                    )
+                    break
                 }
 
-                const cleared = after ? after.claimable <= 0 : gainedPoints > 0
-                if (cleared) {
-                    if (gainedPoints > 0) {
+                if (after.claimable <= 0) {
+                    if (totalGained > 0) {
                         this.bot.logger.info(
                             this.bot.isMobile,
                             'CLAIM-BONUS-POINTS',
-                            `Claimed pending points | pointsGained=${gainedPoints} | currentBalance=${newBalance} | attempts=${attempt}`,
+                            `Claimed pending points | pointsGained=${totalGained} | currentBalance=${newBalance} | attempts=${attempt}`,
                             'green'
                         )
                     } else {
                         this.bot.logger.info(
                             this.bot.isMobile,
                             'CLAIM-BONUS-POINTS',
-                            `No pending points left to claim | acknowledged=${acknowledged} | pointsGained=0 | currentBalance=${newBalance}`
+                            `No pending points left to claim | acknowledged=${acknowledged} | pointsGained=${totalGained} | currentBalance=${newBalance}`
                         )
                     }
 
@@ -139,9 +168,7 @@ export class ClaimBonusPoints extends BaseActivity {
                 this.bot.logger.info(
                     this.bot.isMobile,
                     'CLAIM-BONUS-POINTS',
-                    `Claim attempt ${attempt}/${maxAttempts} did not clear the pending balance | acknowledged=${acknowledged} | remaining=${
-                        after ? after.claimable : 'unknown'
-                    } | pointsGained=${gainedPoints} | currentBalance=${newBalance}`
+                    `Claim attempt ${attempt}/${maxAttempts} did not clear the pending balance | acknowledged=${acknowledged} | remaining=${after.claimable} | pointsGained=${totalGained} | currentBalance=${newBalance}`
                 )
 
                 if (attempt < maxAttempts) {
@@ -152,7 +179,7 @@ export class ClaimBonusPoints extends BaseActivity {
             this.bot.logger.warn(
                 this.bot.isMobile,
                 'CLAIM-BONUS-POINTS',
-                `Claimable points still pending after ${maxAttempts} attempt(s) | lastStatus=${lastStatus} - please check the Rewards dashboard manually`
+                `Claimable points still pending or unconfirmed after ${maxAttempts} attempt(s) | lastStatus=${lastStatus} - please check the Rewards dashboard manually`
             )
             return false
         } catch (error) {

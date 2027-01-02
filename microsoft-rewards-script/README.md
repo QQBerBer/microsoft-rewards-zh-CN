@@ -12,10 +12,11 @@
 
 > [!IMPORTANT]
 > **本仓库相对上游补充的运行行为**
-> - **每日完成台账**：每个账号当天已完成的类别记录在 `sessions/run-ledger.json`。同一天被容器 cron、面板定时、补跑、手动等多个入口重复触发时，只补未完成的类别；全部完成则跳过该账号且不再登录。只有确认成功的类别才会记为完成：活动返回失败、本次得分为 0、`extraOffersDryRun` 只列清单、或搜索计划判断无需执行，都不会标记完成，下次触发会继续补做。台账写入带文件锁防并发覆盖；如果 `run-ledger.json` 损坏（非法 JSON 或结构异常），原文件会备份为 `run-ledger.json.corrupt-<时间戳>`，脚本拒绝运行任何账号并以退出码 2 结束，不会悄悄重建覆盖。`POST /start`、`POST /restart` 带 `{"forceRerun": true}` 可强制整天重跑，强制操作会写入台账审计。
+> - **每日完成台账**：每个账号当天已完成的类别记录在 `sessions/run-ledger.json`。同一天被容器 cron、面板定时、补跑、手动等多个入口重复触发时，只补未完成的类别；全部完成则跳过该账号且不再登录。只有确认成功的类别才会记为完成：活动返回失败、不支持或被配置禁用、本次得分为 0、`extraOffersDryRun` 只列清单、或 Daily Set 数据缺失都不会标记完成，下次触发会继续补做（当天改配置启用禁用的活动后也会补做）。搜索必须复读配额确认剩余为 0 才算完成，只完成一部分或复读失败不标记；搜索配额本来就为 0 时直接记为完成，不再每次重新登录。Read to Earn / App 签到按 App 返回的当日剩余积分确认，只读一部分中断不算成功，剩余为 0 时不重复发请求。待领积分 `claimable_points` 字段缺失按未知处理，不作为 0 标记完成，重试只累加本次新增积分。台账写入带文件锁防并发覆盖；如果 `run-ledger.json` 损坏（非法 JSON 或结构异常），原文件会备份为 `run-ledger.json.corrupt-<时间戳>`，脚本拒绝运行任何账号并以退出码 2 结束，不会悄悄重建覆盖。`POST /start`、`POST /restart` 带 `{"forceRerun": true}` 可强制整天重跑，强制操作会写入台账审计。
 > - **机器人警告冷却**：收到 `Fraud_UserWarning_BotScore_UX` 后按账号持久化冷却截止时间（`botWarningCooldownDays`，默认 3 天），冷却期内下次运行在登录前就跳过该账号，整轮以非 0 退出码结束并发出 warn 级日志。冷却仅是止损，没有证据表明等待几天就一定能解除警告或避免封号；`POST /bot-warnings/:email/clear`（带 `{"note":"原因"}`）可手动解除并留痕。
-> - **补充活动安全模式**：`workers.doExtraOffers` 独立开关（默认开），只上报已知类型（11 = url 奖励）的 `/earn` 活动，缺失或未知类型跳过并记录日志，不再猜测类型；`extraOffersDryRun=true` 只列清单不实际上报（仍需登录抓取页面，不是零风险）；上报后分次复查余额确认到账。
-> - **配置与接口**：`contintueOnBotWarning` 已改名 `continueOnBotWarning`，旧拼写仍可读取但会提示改名；`GET /config` 的脱敏改为白名单默认拒绝，未知字段一律 `***REDACTED***`；三个 `API_ALLOW_*` 权限默认均为 `false`，需要到 `.env` 里显式开启（旧 `.env` 里仍为 `true` 的，控制接口启动时会打印 WARN 提醒，不会自动改动配置）；控制接口没设置 `API_TOKEN` 时拒绝绑定任何非回环地址（启动即退出），`API_CORS_ORIGIN` 默认留空、不发送跨域响应头，只有显式配置来源才开启。
+> - **补充活动安全模式**：`workers.doExtraOffers` 独立开关（默认开），只上报已知类型（11 = url 奖励）的 `/earn` 活动，缺失或未知类型跳过并记录日志，不再猜测类型；新装默认 `extraOffersDryRun=true`，只列清单不实际上报（仍需登录抓取页面，不是零风险；已有配置里显式写的值不变），确认要上报再改成 `false`；上报后分次复查余额确认到账。
+> - **完成判定更严格**：活动必须确认成功才写入当天台账；不支持或被配置禁用的活动不算成功（当天改配置启用后下次触发仍会补做）。搜索必须复读配额确认剩余为 0 才算完成，只完成一部分或复读失败都不标记；配额本来就为 0 时直接记为完成，避免每次重新登录。Read to Earn / App 签到按 App 返回的当日剩余积分确认，读一半中断不算成功，剩余为 0 时不重复发请求。待领积分字段 `claimable_points` 缺失时不再按 0 处理，重试只累加本次新增积分，不重复计数。
+> - **配置与接口**：`contintueOnBotWarning` 已改名 `continueOnBotWarning`，旧拼写仍可读取但会提示改名；`GET /config` 的脱敏改为白名单默认拒绝，未知字段一律 `***REDACTED***`；三个 `API_ALLOW_*` 权限默认均为 `false`，需要到 `.env` 里显式开启（旧 `.env` 里仍为 `true` 的，控制接口启动时会打印 WARN 并写入面板日志提醒，不会自动改动配置）；控制接口没设置 `API_TOKEN` 或令牌过短/过弱时拒绝绑定任何非回环地址（启动即退出），回环地址弱令牌只告警；`API_CORS_ORIGIN` 默认留空、不发送跨域响应头，只有显式配置来源才开启。
 
 ---
 
@@ -186,7 +187,7 @@ curl --request POST \
 | `continueOnBotWarning` | 布尔值 | `false` | 收到微软机器人评分警告后仍继续（不推荐）；旧拼写 `contintueOnBotWarning` 仍兼容读取并提示改名 | `CONFIG_CONTINUE_ON_BOT_WARNING`（旧 `CONFIG_CONTINTUE_ON_BOT_WARNING` 兼容） |
 | `botWarningCooldownDays` | 数字 | `3` | 记录到机器人警告后，冷却期内该账号在登录前就被跳过（1–30 天；仅为止损，不保证解除警告或避免封号） | `CONFIG_BOT_WARNING_COOLDOWN_DAYS` |
 | `skipNonPointTasks` | 布尔值 | `true` | 跳过不奖励积分的任务 | `CONFIG_SKIP_NON_POINT_TASKS` |
-| `extraOffersDryRun` | 布尔值 | `false` | 只把 `/earn` 页上符合条件的补充活动列进日志，不实际上报；抓取页面仍需登录，不是零风险 | `CONFIG_EXTRA_OFFERS_DRY_RUN` |
+| `extraOffersDryRun` | 布尔值 | `true`（新装默认） | 只把 `/earn` 页上符合条件的补充活动列进日志，不实际上报；抓取页面仍需登录，不是零风险；已有配置里显式写的值保持不变，确认上报时改成 `false` | `CONFIG_EXTRA_OFFERS_DRY_RUN` |
 | `accountDelay.min` | 字符串 | `"1min"` | 开始下一个账号前的最短延迟 | `CONFIG_ACCOUNT_DELAY_MIN` |
 | `accountDelay.max` | 字符串 | `"3min"` | 开始下一个账号前的最长延迟 | `CONFIG_ACCOUNT_DELAY_MAX` |
 | `searchOnBingLocalQueries` | 布尔值 | `false` | 探索必应（ExploreOnBing）使用本地查询列表 | `CONFIG_SEARCH_ON_BING_LOCAL` |

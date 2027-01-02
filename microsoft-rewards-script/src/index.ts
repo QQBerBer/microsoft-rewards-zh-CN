@@ -16,6 +16,12 @@ import Utils, { isBrowserClosedError } from './util/Utils'
 import { loadAccounts, loadConfig } from './util/Load'
 import { closeSessionStore, loadResolvedRegion, saveResolvedRegion } from './util/SessionStore'
 import { DailyLedger } from './util/DailyLedger'
+import {
+    decideBonusLedger,
+    decideSearchLedger,
+    type BonusSearchOutcome,
+    type SearchRunOutcome
+} from './util/ActivityConfirmation'
 import { checkNodeVersion } from './util/Validator'
 import { normalizeCountry, resolveAccountLocale } from './util/Locale'
 import type { AccountLocale } from './util/Locale'
@@ -165,14 +171,14 @@ export class MicrosoftRewardsBot {
         if (workers.doVisualSearch) cats.push('visualSearch')
         if (workers.doDailySet) cats.push('dailySet')
         if (workers.doMorePromotions) cats.push('morePromotions')
-        if (workers.doExtraOffers && activities.urlReward) cats.push('extraOffers')
+        if (workers.doExtraOffers && activities.urlReward && !this.config.extraOffersDryRun) cats.push('extraOffers')
         if (workers.doDesktopAppQuests) cats.push('desktopAppQuests')
         if (workers.doDailyCheckIn) cats.push('dailyCheckIn')
         if (workers.doAppPromotions) cats.push('appPromotions')
         if (workers.doReadToEarn) cats.push('readToEarn')
         if (workers.doMobileSearch) cats.push('mobileSearch')
         if (workers.doDesktopSearch) cats.push('desktopSearch')
-        if (workers.doBonusSearches) cats.push('bonusSearch')
+        if (workers.doBonusSearches && this.config.searchSettings.maxBonusSearches > 0) cats.push('bonusSearch')
         if (workers.doClaimBonusPoints) cats.push('claimBonusPoints')
         return cats
     }
@@ -906,6 +912,11 @@ export class MicrosoftRewardsBot {
                 let mobilePoints = 0
                 let desktopPoints = 0
                 let bonusPoints = 0
+                let mobileResult: SearchRunOutcome | null = null
+                let desktopResult: SearchRunOutcome | null = null
+                let bonusResult: BonusSearchOutcome | null = null
+                let plannedMobileRemaining: number | null = null
+                let plannedDesktopRemaining: number | null = null
 
                 if (this.config.experimental.edgeBrowsing) {
                     edgeBrowsingTask = this.activities
@@ -948,6 +959,8 @@ export class MicrosoftRewardsBot {
                     }
 
                     const plan = await this.searchManager.getSearchPoints()
+                    plannedMobileRemaining = plan.mobileMissing
+                    plannedDesktopRemaining = plan.desktopMissing
                     const doMobileSearch = plan.doMobile && pendingMobileSearch
                     const doDesktopSearch = plan.doDesktop && pendingDesktopSearch
                     const desktopBrowserNeeded = pendingPunchDesktop || pendingVisualSearch
@@ -990,26 +1003,29 @@ export class MicrosoftRewardsBot {
                         markIfConfirmed('desktopAppQuests', await this.activities.doDesktopAppQuests())
                     }
                     if (appAvailable && this.config.workers.doDailyCheckIn && !done('dailyCheckIn')) {
-                        markIfConfirmed('dailyCheckIn', await this.activities.doDailyCheckIn())
+                        markIfConfirmed('dailyCheckIn', await this.activities.doDailyCheckIn(appEarnable?.checkIn))
                     }
                     if (appAvailable && this.config.workers.doAppPromotions && appData && !done('appPromotions')) {
                         markIfConfirmed('appPromotions', await this.activities.doAppPromotions(appData))
                     }
                     if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
-                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn())
+                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn(appEarnable?.readToEarn))
                     }
 
                     if (doMobileSearch) {
                         ranMobileSearch = true
-                        mobilePoints = await this.searchManager.searchMobile(account)
+                        mobileResult = await this.searchManager.searchMobile(account)
+                        mobilePoints = mobileResult.pointsGained
                     }
                     if (pendingBonusSearch) {
                         ranBonusSearch = true
-                        bonusPoints = await this.searchManager.bonusMobile(account)
+                        bonusResult = await this.searchManager.bonusMobile(account)
+                        bonusPoints = bonusResult.pointsGained
                     }
                     if (doDesktopSearch) {
                         ranDesktopSearch = true
-                        desktopPoints = await this.searchManager.searchDesktop(account)
+                        desktopResult = await this.searchManager.searchDesktop(account)
+                        desktopPoints = desktopResult.pointsGained
                     }
                 } else {
                     if (this.config.ensureStreakProtection && !done('streakProtection')) {
@@ -1031,19 +1047,21 @@ export class MicrosoftRewardsBot {
                         markIfConfirmed('desktopAppQuests', await this.activities.doDesktopAppQuests())
                     }
                     if (appAvailable && this.config.workers.doDailyCheckIn && !done('dailyCheckIn')) {
-                        markIfConfirmed('dailyCheckIn', await this.activities.doDailyCheckIn())
+                        markIfConfirmed('dailyCheckIn', await this.activities.doDailyCheckIn(appEarnable?.checkIn))
                     }
                     if (appAvailable && this.config.workers.doAppPromotions && appData && !done('appPromotions')) {
                         markIfConfirmed('appPromotions', await this.activities.doAppPromotions(appData))
                     }
                     if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
-                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn())
+                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn(appEarnable?.readToEarn))
                     }
                     if (pendingPunchMobile) {
                         markIfConfirmed('punchCardsMobile', await this.activities.doPunchCardsMobile(data))
                     }
 
                     const plan = await this.searchManager.getSearchPoints()
+                    plannedMobileRemaining = plan.mobileMissing
+                    plannedDesktopRemaining = plan.desktopMissing
                     const doMobileSearch = plan.doMobile && pendingMobileSearch
                     const doDesktopSearch = plan.doDesktop && pendingDesktopSearch
 
@@ -1073,21 +1091,21 @@ export class MicrosoftRewardsBot {
                             }
                         })
 
-                        const mobileWork = async (): Promise<[number, number]> => {
+                        const mobileWork = async (): Promise<[SearchRunOutcome, BonusSearchOutcome | null]> => {
                             try {
                                 ranMobileSearch = true
-                                const searchPoints = await this.searchManager.searchMobile(account)
-                                let extraPoints = 0
+                                const searchResult = await this.searchManager.searchMobile(account)
+                                let bonusRes: BonusSearchOutcome | null = null
                                 if (pendingBonusSearch) {
                                     ranBonusSearch = true
-                                    extraPoints = await this.searchManager.bonusMobile(account)
+                                    bonusRes = await this.searchManager.bonusMobile(account)
                                 }
-                                return [searchPoints, extraPoints]
+                                return [searchResult, bonusRes]
                             } finally {
                                 await closeMobileSession()
                             }
                         }
-                        const desktopWork = async (): Promise<number> => {
+                        const desktopWork = async (): Promise<SearchRunOutcome> => {
                             try {
                                 ranDesktopSearch = true
                                 return await this.searchManager.searchDesktop(account)
@@ -1096,17 +1114,22 @@ export class MicrosoftRewardsBot {
                             }
                         }
 
-                        ;[[mobilePoints, bonusPoints], desktopPoints] = await Promise.all([mobileWork(), desktopWork()])
+                        ;[[mobileResult, bonusResult], desktopResult] = await Promise.all([mobileWork(), desktopWork()])
+                        mobilePoints = mobileResult.pointsGained
+                        desktopPoints = desktopResult.pointsGained
+                        bonusPoints = bonusResult?.pointsGained ?? 0
                     } else {
                         if (apiSearch) await closeMobileSession()
 
                         if (doMobileSearch) {
                             ranMobileSearch = true
-                            mobilePoints = await this.searchManager.searchMobile(account)
+                            mobileResult = await this.searchManager.searchMobile(account)
+                            mobilePoints = mobileResult.pointsGained
                         }
                         if (pendingBonusSearch) {
                             ranBonusSearch = true
-                            bonusPoints = await this.searchManager.bonusMobile(account)
+                            bonusResult = await this.searchManager.bonusMobile(account)
+                            bonusPoints = bonusResult.pointsGained
                         }
 
                         if (!apiSearch) await closeMobileSession()
@@ -1130,7 +1153,8 @@ export class MicrosoftRewardsBot {
                                 }
                                 if (doDesktopSearch && !apiSearch) {
                                     ranDesktopSearch = true
-                                    desktopPoints = await this.searchManager.searchDesktop(account)
+                                    desktopResult = await this.searchManager.searchDesktop(account)
+                                    desktopPoints = desktopResult.pointsGained
                                 }
                             })
                             await closeDesktopSession()
@@ -1138,39 +1162,76 @@ export class MicrosoftRewardsBot {
 
                         if (doDesktopSearch && apiSearch) {
                             ranDesktopSearch = true
-                            desktopPoints = await this.searchManager.searchDesktop(account)
+                            desktopResult = await this.searchManager.searchDesktop(account)
+                            desktopPoints = desktopResult.pointsGained
                         }
                     }
                 }
 
-                // Mark a search category only when a search actually ran and confirmed points > 0.
-                // "Plan says nothing to do", zero points, or failures leave the category pending.
-                if (pendingMobileSearch) {
-                    if (ranMobileSearch && mobilePoints > 0) mark('mobileSearch', { points: mobilePoints })
-                    else
+                // Search categories need a confirmed quota (0 remaining). Partial progress,
+                // failed re-checks and "plan says skip" without a 0 quota stay pending.
+                const finalizeSearchCategory = (
+                    category: string,
+                    pending: boolean,
+                    workerEnabled: boolean,
+                    ran: boolean,
+                    result: SearchRunOutcome | null,
+                    plannedRemaining: number | null
+                ): void => {
+                    if (!pending) return
+                    const decision = decideSearchLedger({ pending, workerEnabled, ran, result, plannedRemaining })
+                    if (decision.mark) {
+                        mark(category, { points: decision.points ?? 0 })
                         this.logger.info(
                             this.isMobile,
                             'LEDGER',
-                            `Not marking "mobileSearch" complete | ran=${ranMobileSearch} | points=${mobilePoints}`
+                            `Marked "${category}" complete | reason=${decision.reason} | points=${decision.points ?? 0}`
                         )
-                }
-                if (pendingDesktopSearch) {
-                    if (ranDesktopSearch && desktopPoints > 0) mark('desktopSearch', { points: desktopPoints })
-                    else
+                    } else {
                         this.logger.info(
                             this.isMobile,
                             'LEDGER',
-                            `Not marking "desktopSearch" complete | ran=${ranDesktopSearch} | points=${desktopPoints}`
+                            `Not marking "${category}" complete | ran=${ran} | reason=${decision.reason} | points=${
+                                result?.pointsGained ?? 0
+                            }`
                         )
+                    }
                 }
+
+                finalizeSearchCategory(
+                    'mobileSearch',
+                    pendingMobileSearch,
+                    this.config.workers.doMobileSearch,
+                    ranMobileSearch,
+                    mobileResult,
+                    plannedMobileRemaining
+                )
+                finalizeSearchCategory(
+                    'desktopSearch',
+                    pendingDesktopSearch,
+                    this.config.workers.doDesktopSearch,
+                    ranDesktopSearch,
+                    desktopResult,
+                    plannedDesktopRemaining
+                )
                 if (pendingBonusSearch) {
-                    if (ranBonusSearch && bonusPoints > 0) mark('bonusSearch', { points: bonusPoints })
-                    else
+                    const decision = decideBonusLedger(pendingBonusSearch, bonusResult)
+                    if (decision.mark) {
+                        mark('bonusSearch', { points: decision.points ?? 0 })
                         this.logger.info(
                             this.isMobile,
                             'LEDGER',
-                            `Not marking "bonusSearch" complete | ran=${ranBonusSearch} | points=${bonusPoints}`
+                            `Marked "bonusSearch" complete | reason=${decision.reason} | points=${decision.points ?? 0}`
                         )
+                    } else {
+                        this.logger.info(
+                            this.isMobile,
+                            'LEDGER',
+                            `Not marking "bonusSearch" complete | ran=${ranBonusSearch} | reason=${decision.reason} | points=${
+                                bonusResult?.pointsGained ?? bonusPoints
+                            }`
+                        )
+                    }
                 }
 
                 this.logger.info(

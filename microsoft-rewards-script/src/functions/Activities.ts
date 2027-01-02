@@ -29,6 +29,7 @@ import type { Page } from 'patchright'
 import type { BasePromotion, DashboardData } from '../interface/DashboardData'
 import type { AppDashboardData, Promotion } from '../interface/AppDashBoardData'
 import type { QuestChild } from '../browser/ReactFunc'
+import type { BonusSearchOutcome } from '../util/ActivityConfirmation'
 
 export default class Activities {
     private bot: MicrosoftRewardsBot
@@ -44,7 +45,7 @@ export default class Activities {
         return await new BrowserSearch(this.bot).doSearch(page, isMobile)
     }
 
-    doBonusSearches = async (page: Page): Promise<number> => {
+    doBonusSearches = async (page: Page): Promise<BonusSearchOutcome> => {
         if (this.bot.config.experimental.apiSearch) {
             return await new ApiSearch(this.bot).doBonusSearches()
         }
@@ -113,14 +114,14 @@ export default class Activities {
         return await urlReward.doAppReward(promotion)
     }
 
-    doReadToEarn = async (): Promise<boolean> => {
+    doReadToEarn = async (expectedPoints?: number): Promise<boolean> => {
         const readToEarn = new ReadToEarn(this.bot)
-        return await readToEarn.doReadToEarn()
+        return await readToEarn.doReadToEarn(expectedPoints)
     }
 
-    doDailyCheckIn = async (): Promise<boolean> => {
+    doDailyCheckIn = async (expectedPoints?: number): Promise<boolean> => {
         const dailyCheckIn = new DailyCheckIn(this.bot)
-        return await dailyCheckIn.doDailyCheckIn()
+        return await dailyCheckIn.doDailyCheckIn(expectedPoints)
     }
 
     doAppPromotions = async (data: AppDashboardData): Promise<boolean> => {

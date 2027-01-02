@@ -8,7 +8,7 @@ export class DailyCheckIn extends BaseActivity {
 
     private oldBalance: number = this.bot.userData.currentPoints
 
-    public async doDailyCheckIn(): Promise<boolean> {
+    public async doDailyCheckIn(expectedPoints?: number): Promise<boolean> {
         if (!this.bot.accessToken) {
             this.bot.logger.warn(
                 this.bot.isMobile,
@@ -18,12 +18,24 @@ export class DailyCheckIn extends BaseActivity {
             return false
         }
 
+        if (expectedPoints !== undefined && expectedPoints <= 0) {
+            this.bot.logger.info(
+                this.bot.isMobile,
+                'DAILY-CHECK-IN',
+                `App earnable reports 0 check-in points remaining today (expected=${expectedPoints}) - already checked in or not available; nothing to do`,
+                'green'
+            )
+            return true
+        }
+
         this.oldBalance = Number(this.bot.userData.currentPoints ?? 0)
 
         this.bot.logger.info(
             this.bot.isMobile,
             'DAILY-CHECK-IN',
-            `Starting Daily Check-In | geo=${this.bot.userData.geoLocale} | currentBalance=${this.oldBalance}`
+            `Starting Daily Check-In | geo=${this.bot.userData.geoLocale} | currentBalance=${this.oldBalance} | expectedPoints=${
+                expectedPoints === undefined ? 'unknown' : expectedPoints
+            }`
         )
 
         try {

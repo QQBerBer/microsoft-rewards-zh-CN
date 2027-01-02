@@ -3,9 +3,10 @@ import { BING_APP_USER_AGENT } from '../../../constants/userAgents'
 import type { HttpRequestConfig } from '../../../util/Http'
 import { randomBytes } from 'crypto'
 import { BaseActivity } from '../BaseActivity'
+import { isReadToEarnConfirmed } from '../../../util/ActivityConfirmation'
 
 export class ReadToEarn extends BaseActivity {
-    public async doReadToEarn(): Promise<boolean> {
+    public async doReadToEarn(expectedPoints?: number): Promise<boolean> {
         if (!this.bot.accessToken) {
             this.bot.logger.warn(
                 this.bot.isMobile,
@@ -15,6 +16,17 @@ export class ReadToEarn extends BaseActivity {
             return false
         }
 
+        if (expectedPoints !== undefined && expectedPoints <= 0) {
+            this.bot.logger.info(
+                this.bot.isMobile,
+                'READ-TO-EARN',
+                `App earnable reports 0 Read to Earn points remaining today (expected=${expectedPoints}) - nothing to do`,
+                'green'
+            )
+            return true
+        }
+
+        const targetPoints = expectedPoints !== undefined && expectedPoints > 0 ? expectedPoints : null
         const delayMin = this.bot.config.searchSettings.readDelay.min
         const delayMax = this.bot.config.searchSettings.readDelay.max
         const startBalance = Number(this.bot.userData.currentPoints ?? 0)
@@ -22,7 +34,9 @@ export class ReadToEarn extends BaseActivity {
         this.bot.logger.info(
             this.bot.isMobile,
             'READ-TO-EARN',
-            `Starting Read to Earn | geo=${this.bot.userData.geoLocale} | delayRange=${delayMin}-${delayMax} | currentBalance=${startBalance}`
+            `Starting Read to Earn | geo=${this.bot.userData.geoLocale} | delayRange=${delayMin}-${delayMax} | currentBalance=${startBalance} | expectedPoints=${
+                expectedPoints === undefined ? 'unknown' : expectedPoints
+            }`
         )
 
         try {
@@ -110,18 +124,23 @@ export class ReadToEarn extends BaseActivity {
                 )
 
                 if (i < articleCount - 1) {
+                    if (targetPoints !== null && totalGained >= targetPoints) break
                     await this.bot.utils.wait(this.bot.utils.randomDelay(delayMin, delayMax))
                 }
             }
 
             const finalBalance = Number(this.bot.userData.currentPoints ?? startBalance)
+            const confirmed = isReadToEarnConfirmed(expectedPoints, totalGained, articlesRead, articleCount)
 
             this.bot.logger.info(
                 this.bot.isMobile,
                 'READ-TO-EARN',
-                `Completed Read to Earn | articlesRead=${articlesRead} | pointsGained=${totalGained} | previousBalance=${startBalance} | currentBalance=${finalBalance}`
+                `Read to Earn result | articlesRead=${articlesRead}/${articleCount} | pointsGained=${totalGained} | expectedPoints=${
+                    expectedPoints === undefined ? 'unknown' : expectedPoints
+                } | previousBalance=${startBalance} | currentBalance=${finalBalance} | confirmed=${confirmed}`,
+                confirmed ? 'green' : undefined
             )
-            return totalGained > 0 && articlesRead > 0
+            return confirmed
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,

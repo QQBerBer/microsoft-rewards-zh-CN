@@ -3,6 +3,7 @@ import { BaseActivity } from '../BaseActivity'
 import { BonusTracker } from '../search/BonusTracker'
 import { SearchProgress } from '../search/SearchProgress'
 import { BingSearchApi } from './BingSearchApi'
+import type { BonusSearchOutcome } from '../../../util/ActivityConfirmation'
 
 const STAGNANT_LIMIT = 10
 const MAX_SEARCHES = 60
@@ -172,12 +173,24 @@ export class ApiSearch extends BaseActivity {
         }
     }
 
-    public async doBonusSearches(): Promise<number> {
+    public async doBonusSearches(): Promise<BonusSearchOutcome> {
         const isMobile = this.bot.isMobile
         const tracker = new BonusTracker(this.bot, isMobile)
 
         const ready = await tracker.prepare()
-        if (!ready || !tracker.started) return 0
+        if (!ready || !tracker.started) {
+            const outcome = tracker.state === 'failed' ? 'failed' : 'no-offer'
+            return {
+                pointsGained: 0,
+                outcome,
+                reason:
+                    tracker.state === 'failed'
+                        ? 'dashboard unavailable'
+                        : tracker.state === 'disabled'
+                          ? 'maxBonusSearches=0'
+                          : 'no active search-bonus offer'
+            }
+        }
 
         let totalGained = 0
         let performed = 0
@@ -188,7 +201,7 @@ export class ApiSearch extends BaseActivity {
             const topicCount = await queryQueue.prepare()
             if (!topicCount) {
                 this.bot.logger.warn(isMobile, tracker.context, 'No main search topics available, skipping')
-                return 0
+                return { pointsGained: 0, outcome: 'partial', reason: 'no search topics' }
             }
             this.bot.logger.info(
                 isMobile,
@@ -262,6 +275,6 @@ export class ApiSearch extends BaseActivity {
             `Bonus farming ${done ? 'complete' : 'stopped'} (${reason}) | pointsGained=${totalGained} | currentBalance=${this.bot.userData.currentPoints} | ${tracker.progress()} | searches=${performed}`,
             done || totalGained > 0 ? 'green' : undefined
         )
-        return totalGained
+        return { pointsGained: totalGained, outcome: done ? 'complete' : 'partial', reason }
     }
 }

@@ -5,6 +5,18 @@ import { PromotionActivityRunner } from './PromotionActivityRunner'
 export class MorePromotions extends BaseActivity {
     /** @returns true only when all pending promotions were confirmed completed (or none were pending). */
     public async run(data: DashboardData): Promise<boolean> {
+        if (
+            !Array.isArray(data.dashboard.morePromotions) &&
+            !Array.isArray(data.dashboard.morePromotionsWithoutPromotionalItems)
+        ) {
+            this.bot.logger.warn(
+                this.bot.isMobile,
+                'MORE-PROMOTIONS',
+                'More Promotions data is missing from the dashboard - cannot confirm completion; leaving this category pending'
+            )
+            return false
+        }
+
         const promotions = [
             ...new Map(
                 [

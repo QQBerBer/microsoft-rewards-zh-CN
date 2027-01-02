@@ -8,7 +8,7 @@
     "continueOnBotWarning": false,
     "botWarningCooldownDays": 3,
     "skipNonPointTasks": true,
-    "extraOffersDryRun": false,
+    "extraOffersDryRun": true,
     "accountDelay": {
         "min": "1min",
         "max": "3min"

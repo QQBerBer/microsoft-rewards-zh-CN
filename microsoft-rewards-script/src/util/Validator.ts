@@ -111,7 +111,7 @@ export const ConfigSchema = z.object({
     continueOnBotWarning: z.boolean().default(false),
     botWarningCooldownDays: z.number().int().min(1).max(30).default(3),
     skipNonPointTasks: z.boolean().default(true),
-    extraOffersDryRun: z.boolean().default(false),
+    extraOffersDryRun: z.boolean().default(true),
     accountDelay: DelaySchema.default({ min: '1min', max: '3min' }),
     workers: z.object({
         doDailySet: z.boolean(),
@@ -259,7 +259,7 @@ const defaultConfig: Config = {
     continueOnBotWarning: false,
     botWarningCooldownDays: 3,
     skipNonPointTasks: true,
-    extraOffersDryRun: false,
+    extraOffersDryRun: true,
     accountDelay: { min: '1min', max: '3min' },
     workers: {
         doDailySet: true,

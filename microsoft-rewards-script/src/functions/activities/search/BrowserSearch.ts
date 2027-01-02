@@ -8,6 +8,7 @@ import { SearchProgress } from './SearchProgress'
 import type { SearchTracker } from '../../../interface/Search'
 import type { MissingSearchPoints } from '../../../interface/Points'
 import type { MicrosoftRewardsBot } from '../../../index'
+import type { BonusSearchOutcome } from '../../../util/ActivityConfirmation'
 
 const REFRESH_EVERY = 10
 const MAX_QUERY_ATTEMPTS = 5
@@ -68,13 +69,25 @@ export class Search extends BaseActivity {
         }
     }
 
-    public async doBonusSearches(page: Page): Promise<number> {
+    public async doBonusSearches(page: Page): Promise<BonusSearchOutcome> {
         const isMobile = this.bot.isMobile
         const tracker = new BonusTracker(this.bot, isMobile)
 
         const stats = await this.runSearchSession(page, isMobile, tracker)
 
-        if (!tracker.started) return 0
+        if (!tracker.started) {
+            const outcome = tracker.state === 'failed' ? 'failed' : 'no-offer'
+            return {
+                pointsGained: 0,
+                outcome,
+                reason:
+                    tracker.state === 'failed'
+                        ? 'dashboard unavailable'
+                        : tracker.state === 'disabled'
+                          ? 'maxBonusSearches=0'
+                          : 'no active search-bonus offer'
+            }
+        }
 
         const done = tracker.done() && !tracker.offerLost
         const reason = done
@@ -93,7 +106,7 @@ export class Search extends BaseActivity {
             `Bonus farming ${done ? 'complete' : 'stopped'} (${reason}) | pointsGained=${stats.totalGained} | currentBalance=${this.bot.userData.currentPoints} | ${tracker.progress()} | searches=${stats.performed}`,
             done || stats.totalGained > 0 ? 'green' : undefined
         )
-        return stats.totalGained
+        return { pointsGained: stats.totalGained, outcome: done ? 'complete' : 'partial', reason }
     }
 
     private async runSearchSession(page: Page, isMobile: boolean, tracker: SearchTracker): Promise<SessionStats> {

@@ -9,7 +9,8 @@
 > - `GET /config` 的脱敏改为白名单式默认拒绝：只有明确列出的非敏感字段明文返回，其他以及将来新增的字段默认显示为 `***REDACTED***`。
 > - 默认不再发送 CORS 跨域响应头：`API_CORS_ORIGIN` 留空即仅同源访问，只有显式配置具体来源才发送；填 `*` 启动时会打印 WARN。
 > - 没设置 `API_TOKEN` 时拒绝监听非回环地址（启动即 ERROR 退出）；已设置 token 时所有接口（含 `/health`、`/events`）都需要令牌。
-> - 启动时若发现旧 `.env` 里 `API_ALLOW_CONFIG_WRITE` / `API_ALLOW_SCHEDULE_WRITE` / `API_ALLOW_CONFIG_REVEAL` / `API_ALLOW_ENV_OVERRIDES` 为 `true`，会打印 WARN 列出生效项提醒核对，不会自动修改配置。
+> - 启动时若发现旧 `.env` 里 `API_ALLOW_CONFIG_WRITE` / `API_ALLOW_SCHEDULE_WRITE` / `API_ALLOW_CONFIG_REVEAL` / `API_ALLOW_ENV_OVERRIDES` 为 `true`，会打印 WARN 列出生效项提醒核对（同时写入面板日志缓冲区），不会自动修改配置。
+> - 非回环监听时 `API_TOKEN` 为空或过弱（少于 16 个字符、重复字符、常见弱口令）会拒绝启动；回环地址弱令牌启动时告警并写入面板日志。
 > - `GET /bot-warnings` 与 `POST /bot-warnings/{邮箱}/clear` 读写 `run-ledger.json` 时，遇到损坏或结构异常的文件会返回 500 并拒绝覆盖（不再当作空台账）；清除冷却的写操作与脚本共用同一个 `.lock` 文件锁。
 
 A small, dependency-free HTTP API that lets a dashboard or another local tool

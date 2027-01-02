@@ -110,6 +110,27 @@ const TOKEN = envStr('API_TOKEN') ?? (typeof cliArgs.token === 'string' ? cliArg
 // Default: no cross-origin headers (same-origin only). Set API_CORS_ORIGIN explicitly
 // to a specific origin only when a browser page on that origin really needs direct access.
 const CORS_ORIGIN = envStr('API_CORS_ORIGIN') ?? ''
+
+const COMMON_WEAK_TOKENS = new Set([
+    'token',
+    'api',
+    'secret',
+    'password',
+    'changeme',
+    'change-me',
+    'your_api_token',
+    'replace-with-a-long-random-token',
+    '123456',
+    '12345678',
+    '1234567890'
+])
+function tokenLooksWeak(token) {
+    if (typeof token !== 'string') return true
+    if (token.length < 16) return true
+    if (/^(.)\1+$/.test(token)) return true
+    if (COMMON_WEAK_TOKENS.has(token.toLowerCase())) return true
+    return false
+}
 const LOG_BUFFER = integerSetting('API_LOG_BUFFER', envStr('API_LOG_BUFFER'), 2000)
 const STOP_TIMEOUT_MS = integerSetting('API_STOP_TIMEOUT_MS', envStr('API_STOP_TIMEOUT_MS'), 15000)
 const ALLOW_ENV_OVERRIDES = envBool('API_ALLOW_ENV_OVERRIDES', false)
@@ -152,6 +173,13 @@ if (!HOST_IS_LOOPBACK && !TOKEN) {
     log(
         'ERROR',
         `Refusing to listen on non-loopback address ${HOST} without API_TOKEN. Set a long random API_TOKEN (needed by the dashboard) or bind API_HOST=127.0.0.1.`
+    )
+    process.exit(1)
+}
+if (!HOST_IS_LOOPBACK && TOKEN && tokenLooksWeak(TOKEN)) {
+    log(
+        'ERROR',
+        `Refusing to listen on non-loopback address ${HOST} with a weak API_TOKEN (length=${TOKEN.length}). Use at least 16 random characters, e.g. 32-byte hex from: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))".`
     )
     process.exit(1)
 }
@@ -1042,19 +1070,25 @@ server.listen(PORT, HOST, () => {
         ALLOW_ENV_OVERRIDES && 'API_ALLOW_ENV_OVERRIDES'
     ].filter(Boolean)
     if (legacyPermissive.length) {
-        log(
-            'WARN',
-            `Legacy permissive API flags are enabled: ${legacyPermissive.join(', ')}. New templates default these to false; if you do not need them, set them to false in .env and restart.`
-        )
+        const message = `Legacy permissive API flags are enabled: ${legacyPermissive.join(', ')}. New templates default these to false; if you do not need them, set them to false in .env and restart.`
+        log('WARN', message)
+        pm.note('warn', message)
     }
     if (CORS_ORIGIN === '*') {
-        log('WARN', 'API_CORS_ORIGIN=* allows any website to call this API (with a token only). Prefer leaving it empty or setting a specific origin.')
+        const message =
+            'API_CORS_ORIGIN=* allows any website to call this API (with a token only). Prefer leaving it empty or setting a specific origin.'
+        log('WARN', message)
+        pm.note('warn', message)
     }
     if (!TOKEN) {
-        log(
-            'WARN',
+        const message =
             'No API_TOKEN set - the API is open to anything on this machine but loopback only. Set API_TOKEN and give the dashboard the same value as CONTROL_API_TOKEN.'
-        )
+        log('WARN', message)
+        pm.note('warn', message)
+    } else if (tokenLooksWeak(TOKEN)) {
+        const message = `API_TOKEN looks weak (length=${TOKEN.length}). Prefer at least 16 random characters (32-byte hex recommended); non-loopback binding now refuses weak tokens.`
+        log('WARN', message)
+        pm.note('warn', message)
     }
 
     try {
