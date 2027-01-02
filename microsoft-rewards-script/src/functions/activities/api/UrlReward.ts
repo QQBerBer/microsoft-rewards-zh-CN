@@ -3,11 +3,11 @@ import type { BasePromotion } from '../../../interface/DashboardData'
 import { BaseActivity } from '../BaseActivity'
 
 export class UrlReward extends BaseActivity {
-    public async doUrlReward(promotion: BasePromotion) {
-        await this.runUrlReward(promotion, true)
+    public async doUrlReward(promotion: BasePromotion): Promise<boolean> {
+        return await this.runUrlReward(promotion, true)
     }
 
-    private async runUrlReward(promotion: BasePromotion, allowSessionRepair: boolean) {
+    private async runUrlReward(promotion: BasePromotion, allowSessionRepair: boolean): Promise<boolean> {
         const offerId = promotion.offerId
 
         const actionId = this.bot.nextActions.reportActivity
@@ -17,7 +17,7 @@ export class UrlReward extends BaseActivity {
                 'URL-REWARD',
                 `Skipping ${offerId}: "reportActivity" not discovered in bundle`
             )
-            return
+            return false
         }
 
         const live = await this.bot.browser.func.ensureOffer(offerId)
@@ -27,7 +27,7 @@ export class UrlReward extends BaseActivity {
                 'URL-REWARD',
                 `Skipping ${offerId}: not present in page snapshot, even after refetching /earn and /dashboard`
             )
-            return
+            return false
         }
         if (!live.reportable) {
             this.bot.logger.warn(
@@ -35,7 +35,7 @@ export class UrlReward extends BaseActivity {
                 'URL-REWARD',
                 `Skipping ${offerId}: not reportable (completed/locked/no-hash/future-dated)`
             )
-            return
+            return false
         }
 
         if (this.bot.config.skipNonPointTasks && live.points === 0) {
@@ -44,7 +44,7 @@ export class UrlReward extends BaseActivity {
                 'URL-REWARD',
                 `Skipping ${offerId}: awards no points (points=${live.points}${live.promotionSubtype ? ` subtype=${live.promotionSubtype}` : ''}) - likely a free trial/non-crediting offer. Set skipNonPointTasks=false to attempt anyway.`
             )
-            return
+            return false
         }
 
         const oldBalance = this.bot.userData.currentPoints
@@ -86,7 +86,8 @@ export class UrlReward extends BaseActivity {
                     'URL-REWARD',
                     `UrlReward request was not acknowledged | offerId=${offerId} | status=${status}`
                 )
-                if (await this.retryAfterRequestFailure(promotion, allowSessionRepair)) return
+                if (await this.retryAfterRequestFailure(promotion, allowSessionRepair)) return true
+                return false
             }
 
             const newBalance = availablePoints ?? (await this.bot.browser.func.getCurrentPoints())
@@ -109,6 +110,7 @@ export class UrlReward extends BaseActivity {
                     `Completed UrlReward | offerId=${offerId} | pointsGained=${gainedPoints} | currentBalance=${newBalance}${shortfall ? ' | WARNING: credited less than advertised' : ''}`,
                     'green'
                 )
+                return true
             } else if (acknowledged && expectedPoints === 0) {
                 this.bot.logger.info(
                     this.bot.isMobile,
@@ -116,12 +118,14 @@ export class UrlReward extends BaseActivity {
                     `Completed UrlReward (no points by design) | offerId=${offerId} | acknowledged=true | pointsGained=0 | currentBalance=${newBalance}`,
                     'green'
                 )
+                return false
             } else {
                 this.bot.logger.warn(
                     this.bot.isMobile,
                     'URL-REWARD',
                     `UrlReward credited no points | offerId=${offerId} | acknowledged=${acknowledged} | expected=${expectedPoints} | pointsGained=0 | currentBalance=${newBalance}`
                 )
+                return false
             }
         } catch (error) {
             this.bot.logger.error(
@@ -129,7 +133,7 @@ export class UrlReward extends BaseActivity {
                 'URL-REWARD',
                 `Error in doUrlReward | offerId=${offerId} | message=${error instanceof Error ? error.message : String(error)}`
             )
-            await this.retryAfterRequestFailure(promotion, allowSessionRepair)
+            return await this.retryAfterRequestFailure(promotion, allowSessionRepair)
         }
     }
 
@@ -144,7 +148,6 @@ export class UrlReward extends BaseActivity {
             'URL-REWARD',
             `Retrying UrlReward once with refreshed cookies and bootstrap data | offerId=${promotion.offerId}`
         )
-        await this.runUrlReward(promotion, false)
-        return true
+        return await this.runUrlReward(promotion, false)
     }
 }

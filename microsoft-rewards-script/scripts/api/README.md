@@ -7,6 +7,10 @@
 > - `GET /bot-warnings` 查看各账号的机器人警告冷却状态；`POST /bot-warnings/{邮箱}/clear` 带 `{"note":"原因"}` 手动解除冷却，操作留审计记录。
 > - `GET /schedule` 额外返回 `envCron`（当前 `.env` 里的 `CRON_SCHEDULE`）；当 `schedule.json` 覆盖了它时，服务启动日志会给出警告。
 > - `GET /config` 的脱敏改为白名单式默认拒绝：只有明确列出的非敏感字段明文返回，其他以及将来新增的字段默认显示为 `***REDACTED***`。
+> - 默认不再发送 CORS 跨域响应头：`API_CORS_ORIGIN` 留空即仅同源访问，只有显式配置具体来源才发送；填 `*` 启动时会打印 WARN。
+> - 没设置 `API_TOKEN` 时拒绝监听非回环地址（启动即 ERROR 退出）；已设置 token 时所有接口（含 `/health`、`/events`）都需要令牌。
+> - 启动时若发现旧 `.env` 里 `API_ALLOW_CONFIG_WRITE` / `API_ALLOW_SCHEDULE_WRITE` / `API_ALLOW_CONFIG_REVEAL` / `API_ALLOW_ENV_OVERRIDES` 为 `true`，会打印 WARN 列出生效项提醒核对，不会自动修改配置。
+> - `GET /bot-warnings` 与 `POST /bot-warnings/{邮箱}/clear` 读写 `run-ledger.json` 时，遇到损坏或结构异常的文件会返回 500 并拒绝覆盖（不再当作空台账）；清除冷却的写操作与脚本共用同一个 `.lock` 文件锁。
 
 A small, dependency-free HTTP API that lets a dashboard or another local tool
 control and observe the Microsoft Rewards Script.
@@ -198,8 +202,10 @@ http://127.0.0.1:3010
 
 > [!WARNING]
 > Run without authentication only while `API_HOST` is `127.0.0.1`, `localhost`,
-> or `::1` on a trusted machine. Never expose an unauthenticated API through a
-> LAN address, published container port, reverse proxy, or the public internet.
+> or `::1` on a trusted machine. The server now refuses to start (exits with an
+> error) when `API_TOKEN` is empty and `API_HOST` is not a loopback address.
+> Never expose an unauthenticated API through a LAN address, published
+> container port, reverse proxy, or the public internet.
 
 ### Run with authentication from the command line
 
@@ -306,7 +312,8 @@ repository's `package.json`.
 ## Authentication
 
 When `API_TOKEN` is unset, every endpoint is open. This is acceptable only when
-the API is bound to a trusted loopback interface.
+the API is bound to a trusted loopback interface; binding to any non-loopback
+address without a token is refused at startup.
 
 When `API_TOKEN` is set, **every endpoint** requires the token, including `/`,
 `/health`, diagnostic files, and the SSE stream.
@@ -369,7 +376,7 @@ Content-Type: application/json
 - An omitted or empty JSON body is treated as `{}`.
 - The maximum accepted request body is 1,000,000 bytes.
 - Unknown routes return `404` with a JSON error.
-- CORS is enabled according to `API_CORS_ORIGIN`.
+- CORS headers are sent only when `API_CORS_ORIGIN` is explicitly set to a specific origin (empty default means same-origin only; `*` triggers a startup warning).
 - `OPTIONS` preflight requests return `204 No Content`.
 
 All examples below use these placeholders:

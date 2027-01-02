@@ -10,7 +10,7 @@ export class SearchOnBing extends BaseActivity {
     private success = false
     private oldBalance = 0
 
-    public async doSearchOnBing(promotion: BasePromotion, page: Page) {
+    public async doSearchOnBing(promotion: BasePromotion, page: Page): Promise<boolean> {
         const offerId = promotion.offerId
         this.oldBalance = Number(this.bot.userData.currentPoints ?? 0)
         this.gainedPoints = 0
@@ -30,7 +30,7 @@ export class SearchOnBing extends BaseActivity {
                     'SEARCH-ON-BING',
                     `Search activity couldn't be activated, aborting | offerId=${offerId}`
                 )
-                return
+                return false
             }
 
             const queries = await getSearchOnBingQueries(this.bot, promotion)
@@ -50,12 +50,14 @@ export class SearchOnBing extends BaseActivity {
                     `Failed SearchOnBing | offerId=${offerId} | pointsGained=${this.gainedPoints} | currentBalance=${this.bot.userData.currentPoints} | previousBalance=${this.oldBalance}`
                 )
             }
+            return this.success
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,
                 'SEARCH-ON-BING',
                 `Error in doSearchOnBing | offerId=${offerId} | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         } finally {
             await page.goto(URLs.rewards.earn).catch(() => {})
         }

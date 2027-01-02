@@ -10,7 +10,7 @@ const STREAK_PROTECTION_ACTION_NAMES = [
 ]
 
 export class EnsureStreakProtection extends BaseActivity {
-    public async ensureStreakProtection() {
+    public async ensureStreakProtection(): Promise<boolean> {
         const resolved = this.resolveActionId()
         if (!resolved) {
             this.bot.logger.warn(
@@ -18,7 +18,7 @@ export class EnsureStreakProtection extends BaseActivity {
                 'ENABLE-STREAK-PROTECTION',
                 `Skipping: streak-protection action id not discovered in bundle (looked for [${STREAK_PROTECTION_ACTION_NAMES.join(', ')}] + any "*streak*protect*" key)`
             )
-            return
+            return false
         }
 
         const before = this.bot.reactSnapshot?.streakProtection ?? null
@@ -30,7 +30,7 @@ export class EnsureStreakProtection extends BaseActivity {
                 `Already enabled | remainingDays=${before.remainingDays ?? 'null'}`,
                 'green'
             )
-            return
+            return true
         }
 
         if (before && before.remainingDays === 0) {
@@ -39,7 +39,7 @@ export class EnsureStreakProtection extends BaseActivity {
                 'ENABLE-STREAK-PROTECTION',
                 'No protection days remaining - toggle is disabled, skipping'
             )
-            return
+            return true
         }
 
         const beforeDesc = before
@@ -67,6 +67,8 @@ export class EnsureStreakProtection extends BaseActivity {
                     `Completed | streakProtectionEnabled=true | remainingDays=${after.remainingDays ?? 'null'} | status=${status}`,
                     'green'
                 )
+                await this.bot.utils.wait(this.bot.utils.randomDelay(5000, 10000))
+                return true
             } else if (after === null) {
                 this.bot.logger.warn(
                     this.bot.isMobile,
@@ -82,12 +84,14 @@ export class EnsureStreakProtection extends BaseActivity {
             }
 
             await this.bot.utils.wait(this.bot.utils.randomDelay(5000, 10000))
+            return false
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,
                 'ENABLE-STREAK-PROTECTION',
                 `Error in ensureStreakProtection | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 

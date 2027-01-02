@@ -107,7 +107,9 @@ const PORT =
         ? integerSetting('--port', cliArgs.port, 3010, { max: 65535 })
         : integerSetting('API_PORT', envStr('API_PORT'), 3010, { max: 65535 })
 const TOKEN = envStr('API_TOKEN') ?? (typeof cliArgs.token === 'string' ? cliArgs.token : undefined)
-const CORS_ORIGIN = envStr('API_CORS_ORIGIN') ?? '*'
+// Default: no cross-origin headers (same-origin only). Set API_CORS_ORIGIN explicitly
+// to a specific origin only when a browser page on that origin really needs direct access.
+const CORS_ORIGIN = envStr('API_CORS_ORIGIN') ?? ''
 const LOG_BUFFER = integerSetting('API_LOG_BUFFER', envStr('API_LOG_BUFFER'), 2000)
 const STOP_TIMEOUT_MS = integerSetting('API_STOP_TIMEOUT_MS', envStr('API_STOP_TIMEOUT_MS'), 15000)
 const ALLOW_ENV_OVERRIDES = envBool('API_ALLOW_ENV_OVERRIDES', false)
@@ -145,6 +147,15 @@ if (containsControlCharacters(HOST) || containsControlCharacters(CORS_ORIGIN)) {
     process.exit(1)
 }
 
+const HOST_IS_LOOPBACK = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(HOST)
+if (!HOST_IS_LOOPBACK && !TOKEN) {
+    log(
+        'ERROR',
+        `Refusing to listen on non-loopback address ${HOST} without API_TOKEN. Set a long random API_TOKEN (needed by the dashboard) or bind API_HOST=127.0.0.1.`
+    )
+    process.exit(1)
+}
+
 pm.on('log', entry => {
     const line = (entry.raw ?? entry.message ?? '') + '\n'
     if (entry.source === 'stderr') process.stderr.write(line)
@@ -170,6 +181,7 @@ function toHistoryRecord(entry) {
 }
 
 function applyCors(res) {
+    if (!CORS_ORIGIN) return
     res.setHeader('Access-Control-Allow-Origin', CORS_ORIGIN)
     res.setHeader('Vary', 'Origin')
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
@@ -278,18 +290,72 @@ function ledgerFilePath() {
     return path.join(path.resolve(projectRoot, sessionPath), 'run-ledger.json')
 }
 
+function ledgerCorruptError(reason) {
+    const error = new Error(`run-ledger.json is corrupt (${reason}); refusing to read or modify it. Fix it on disk first.`)
+    error.ledgerCorrupt = true
+    return error
+}
+
 function readLedgerFile() {
     const file = ledgerFilePath()
+    if (!fs.existsSync(file)) return { version: 1, days: {}, botWarnings: {}, audit: [] }
+    let parsed
     try {
-        if (!fs.existsSync(file)) return { version: 1, days: {}, botWarnings: {}, audit: [] }
-        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
-        if (!parsed || typeof parsed !== 'object') throw new Error('bad ledger')
-        parsed.days ??= {}
-        parsed.botWarnings ??= {}
-        parsed.audit ??= []
-        return parsed
-    } catch {
-        return { version: 1, days: {}, botWarnings: {}, audit: [] }
+        parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch (error) {
+        throw ledgerCorruptError(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw ledgerCorruptError('root value is not an object')
+    if (parsed.days !== undefined && (!parsed.days || typeof parsed.days !== 'object' || Array.isArray(parsed.days))) {
+        throw ledgerCorruptError('unexpected schema (days)')
+    }
+    if (parsed.botWarnings !== undefined && (!parsed.botWarnings || typeof parsed.botWarnings !== 'object' || Array.isArray(parsed.botWarnings))) {
+        throw ledgerCorruptError('unexpected schema (botWarnings)')
+    }
+    if (parsed.audit !== undefined && !Array.isArray(parsed.audit)) {
+        throw ledgerCorruptError('unexpected schema (audit)')
+    }
+    parsed.days ??= {}
+    parsed.botWarnings ??= {}
+    parsed.audit ??= []
+    return parsed
+}
+
+function withLedgerLock(fn, timeoutMs = 5000) {
+    const file = ledgerFilePath()
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const lock = `${file}.lock`
+    const deadline = Date.now() + timeoutMs
+    let fd = null
+    while (fd === null) {
+        try {
+            fd = fs.openSync(lock, 'wx', 0o600)
+        } catch (error) {
+            if (error?.code !== 'EEXIST') throw error
+            try {
+                const stat = fs.statSync(lock)
+                if (Date.now() - stat.mtimeMs > 10000) {
+                    fs.unlinkSync(lock)
+                    continue
+                }
+            } catch {}
+            if (Date.now() > deadline) {
+                const timeoutError = new Error(`Timed out waiting for ledger lock: ${lock}`)
+                timeoutError.ledgerCorrupt = true
+                throw timeoutError
+            }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+        }
+    }
+    try {
+        return fn()
+    } finally {
+        try {
+            fs.closeSync(fd)
+        } catch {}
+        try {
+            fs.unlinkSync(lock)
+        } catch {}
     }
 }
 
@@ -604,7 +670,13 @@ const requestHandler = async (req, res) => {
 
         // bot-warning cooldown state & manual, audited release
         if (method === 'GET' && pathname === '/bot-warnings') {
-            const ledger = readLedgerFile()
+            let ledger
+            try {
+                ledger = readLedgerFile()
+            } catch (error) {
+                if (error?.ledgerCorrupt) return sendJson(res, 500, { error: error.message })
+                throw error
+            }
             const warnings = Object.entries(ledger.botWarnings).map(([email, state]) => ({
                 email,
                 ...state
@@ -627,28 +699,39 @@ const requestHandler = async (req, res) => {
                 return sendJson(res, 400, { error: '`note` must be a string.' })
             }
             const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) : ''
-            const ledger = readLedgerFile()
-            const state = ledger.botWarnings[email]
-            if (!state) return sendJson(res, 404, { error: `No bot-warning record for ${email}.` })
-            if (state.active !== true) {
-                return sendJson(res, 409, { error: `Bot-warning cooldown for ${email} is already inactive.`, warning: state })
+            let outcome
+            try {
+                outcome = withLedgerLock(() => {
+                    const ledger = readLedgerFile()
+                    const state = ledger.botWarnings[email]
+                    if (!state) return { status: 404, body: { error: `No bot-warning record for ${email}.` } }
+                    if (state.active !== true) {
+                        return { status: 409, body: { error: `Bot-warning cooldown for ${email} is already inactive.`, warning: state } }
+                    }
+                    const now = new Date().toISOString()
+                    state.active = false
+                    state.clearedAt = now
+                    state.clearSource = 'manual-api'
+                    if (note) state.clearNote = note
+                    state.history = [
+                        ...(Array.isArray(state.history) ? state.history : []),
+                        { at: now, event: 'cleared-manually', ...(note ? { note } : {}), source: 'manual-api' }
+                    ].slice(-50)
+                    ledger.audit = [
+                        ...(Array.isArray(ledger.audit) ? ledger.audit : []),
+                        { at: now, type: 'bot-warning-cleared', email, note, source: 'manual-api' }
+                    ].slice(-500)
+                    writeLedgerFile(ledger)
+                    return { status: 200, body: { cleared: true, email, warning: state } }
+                })
+            } catch (error) {
+                if (error?.ledgerCorrupt) return sendJson(res, 500, { error: error.message })
+                throw error
             }
-            const now = new Date().toISOString()
-            state.active = false
-            state.clearedAt = now
-            state.clearSource = 'manual-api'
-            if (note) state.clearNote = note
-            state.history = [
-                ...(Array.isArray(state.history) ? state.history : []),
-                { at: now, event: 'cleared-manually', ...(note ? { note } : {}), source: 'manual-api' }
-            ].slice(-50)
-            ledger.audit = [
-                ...(Array.isArray(ledger.audit) ? ledger.audit : []),
-                { at: now, type: 'bot-warning-cleared', email, note, source: 'manual-api' }
-            ].slice(-500)
-            writeLedgerFile(ledger)
-            pm.note('warn', `Bot-warning cooldown cleared manually via API for ${email}${note ? ` | note=${note}` : ''}`)
-            return sendJson(res, 200, { cleared: true, email, warning: state })
+            if (outcome.status === 200) {
+                pm.note('warn', `Bot-warning cooldown cleared manually via API for ${email}${note ? ` | note=${note}` : ''}`)
+            }
+            return sendJson(res, outcome.status, outcome.body)
         }
 
         // sched write
@@ -941,19 +1024,36 @@ server.listen(PORT, HOST, () => {
     log('INFO', `Launch command: ${command} ${args.join(' ')}`.trim())
     log(
         'INFO',
-        `Auth: ${TOKEN ? 'shared token required (API_TOKEN)' : 'DISABLED (no API_TOKEN set)'} | CORS origin: ${CORS_ORIGIN}`
+        `Auth: ${TOKEN ? 'shared token required (API_TOKEN)' : 'DISABLED (no API_TOKEN set, loopback only)'} | CORS origin: ${
+            CORS_ORIGIN ? CORS_ORIGIN : 'none (same-origin only)'
+        }`
     )
     log(
         'INFO',
-        `Runtime state: memory-only | config writes: ${ALLOW_CONFIG_WRITE ? 'on' : 'off'} | schedule writes: ${ALLOW_SCHEDULE_WRITE ? 'on' : 'off'} | session deletion: account-scoped`
+        `Runtime state: memory-only | config writes: ${ALLOW_CONFIG_WRITE ? 'on' : 'off'} | schedule writes: ${ALLOW_SCHEDULE_WRITE ? 'on' : 'off'} | reveal: ${
+            REVEAL_ENABLED ? 'on' : 'off'
+        } | session deletion: account-scoped`
     )
-    if (!TOKEN) {
-        const loopback = HOST === '127.0.0.1' || HOST === 'localhost' || HOST === '::1'
+    // Legacy-config detection: old templates shipped with the permissive switches set to true.
+    const legacyPermissive = [
+        ALLOW_CONFIG_WRITE && 'API_ALLOW_CONFIG_WRITE',
+        ALLOW_SCHEDULE_WRITE && 'API_ALLOW_SCHEDULE_WRITE',
+        REVEAL_ENABLED && 'API_ALLOW_CONFIG_REVEAL',
+        ALLOW_ENV_OVERRIDES && 'API_ALLOW_ENV_OVERRIDES'
+    ].filter(Boolean)
+    if (legacyPermissive.length) {
         log(
-            loopback ? 'WARN' : 'ERROR',
-            loopback
-                ? 'No API_TOKEN set - the API is open to anything on this machine. Set API_TOKEN and give the dashboard the same value as CONTROL_API_TOKEN.'
-                : 'API is bound to a non-loopback address WITHOUT a token - anyone who can reach this port can start/stop the bot and read your logs. Set API_TOKEN.'
+            'WARN',
+            `Legacy permissive API flags are enabled: ${legacyPermissive.join(', ')}. New templates default these to false; if you do not need them, set them to false in .env and restart.`
+        )
+    }
+    if (CORS_ORIGIN === '*') {
+        log('WARN', 'API_CORS_ORIGIN=* allows any website to call this API (with a token only). Prefer leaving it empty or setting a specific origin.')
+    }
+    if (!TOKEN) {
+        log(
+            'WARN',
+            'No API_TOKEN set - the API is open to anything on this machine but loopback only. Set API_TOKEN and give the dashboard the same value as CONTROL_API_TOKEN.'
         )
     }
 

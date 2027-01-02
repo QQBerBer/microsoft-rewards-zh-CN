@@ -51,57 +51,56 @@ export default class Activities {
         return await new BrowserSearch(this.bot).doBonusSearches(page)
     }
 
-    doSearchOnBing = async (promotion: BasePromotion, page: Page): Promise<void> => {
+    doSearchOnBing = async (promotion: BasePromotion, page: Page): Promise<boolean> => {
         if (this.bot.config.experimental.apiSearchOnBing) {
-            await new ApiSearchOnBing(this.bot).doSearchOnBing(promotion)
-            return
+            return await new ApiSearchOnBing(this.bot).doSearchOnBing(promotion)
         }
-        await new BrowserSearchOnBing(this.bot).doSearchOnBing(promotion, page)
+        return await new BrowserSearchOnBing(this.bot).doSearchOnBing(promotion, page)
     }
 
-    doDailySet = async (data: DashboardData): Promise<void> => {
-        await new DailySet(this.bot).run(data)
+    doDailySet = async (data: DashboardData): Promise<boolean> => {
+        return await new DailySet(this.bot).run(data)
     }
 
-    doMorePromotions = async (data: DashboardData): Promise<void> => {
-        await new MorePromotions(this.bot).run(data)
+    doMorePromotions = async (data: DashboardData): Promise<boolean> => {
+        return await new MorePromotions(this.bot).run(data)
     }
 
-    doExtraOffers = async (): Promise<void> => {
-        await new ExtraOffers(this.bot).run()
+    doExtraOffers = async (): Promise<boolean> => {
+        return await new ExtraOffers(this.bot).run()
     }
 
-    doPunchCardsMobile = async (data: DashboardData): Promise<void> => {
-        await new PunchCards(this.bot).runMobile(data)
+    doPunchCardsMobile = async (data: DashboardData): Promise<boolean> => {
+        return await new PunchCards(this.bot).runMobile(data)
     }
 
-    doPunchCardsDesktop = async (): Promise<void> => {
-        await new PunchCards(this.bot).runDesktop()
+    doPunchCardsDesktop = async (): Promise<boolean> => {
+        return await new PunchCards(this.bot).runDesktop()
     }
 
-    doUrlReward = async (promotion: BasePromotion): Promise<void> => {
+    doUrlReward = async (promotion: BasePromotion): Promise<boolean> => {
         const urlReward = new UrlReward(this.bot)
-        await urlReward.doUrlReward(promotion)
+        return await urlReward.doUrlReward(promotion)
     }
 
-    doClaimBonusPoints = async (): Promise<void> => {
+    doClaimBonusPoints = async (): Promise<boolean> => {
         const claimBonusPoints = new ClaimBonusPoints(this.bot)
-        await claimBonusPoints.claimBonusPoints()
+        return await claimBonusPoints.claimBonusPoints()
     }
 
-    doEnsureStreakProtection = async (): Promise<void> => {
+    doEnsureStreakProtection = async (): Promise<boolean> => {
         const ensureStreakProtection = new EnsureStreakProtection(this.bot)
-        await ensureStreakProtection.ensureStreakProtection()
+        return await ensureStreakProtection.ensureStreakProtection()
     }
 
-    doClaimReward = async (child: QuestChild, parentId: string): Promise<void> => {
+    doClaimReward = async (child: QuestChild, parentId: string): Promise<boolean> => {
         const claimReward = new ClaimReward(this.bot)
-        await claimReward.claimReward(child, parentId)
+        return await claimReward.claimReward(child, parentId)
     }
 
-    doActivateSearchPerk = async (data: DashboardData): Promise<void> => {
+    doActivateSearchPerk = async (data: DashboardData): Promise<boolean> => {
         const activateSearchPerk = new ActivateSearchPerk(this.bot)
-        await activateSearchPerk.activate(data)
+        return await activateSearchPerk.activate(data)
     }
 
     doVisualSearch = async (data: DashboardData): Promise<number> => {
@@ -109,27 +108,27 @@ export default class Activities {
         return await visualSearch.doVisualSearch(data)
     }
 
-    doAppReward = async (promotion: Promotion): Promise<void> => {
+    doAppReward = async (promotion: Promotion): Promise<boolean> => {
         const urlReward = new AppReward(this.bot)
-        await urlReward.doAppReward(promotion)
+        return await urlReward.doAppReward(promotion)
     }
 
-    doReadToEarn = async (): Promise<void> => {
+    doReadToEarn = async (): Promise<boolean> => {
         const readToEarn = new ReadToEarn(this.bot)
-        await readToEarn.doReadToEarn()
+        return await readToEarn.doReadToEarn()
     }
 
-    doDailyCheckIn = async (): Promise<void> => {
+    doDailyCheckIn = async (): Promise<boolean> => {
         const dailyCheckIn = new DailyCheckIn(this.bot)
-        await dailyCheckIn.doDailyCheckIn()
+        return await dailyCheckIn.doDailyCheckIn()
     }
 
-    doAppPromotions = async (data: AppDashboardData): Promise<void> => {
-        await new AppPromotions(this.bot).run(data)
+    doAppPromotions = async (data: AppDashboardData): Promise<boolean> => {
+        return await new AppPromotions(this.bot).run(data)
     }
 
-    doDesktopAppQuests = async (): Promise<void> => {
-        await new DesktopAppQuest(this.bot).run()
+    doDesktopAppQuests = async (): Promise<boolean> => {
+        return await new DesktopAppQuest(this.bot).run()
     }
 
     doEdgeBrowsing = async (data: DashboardData, signal?: AbortSignal): Promise<void> => {

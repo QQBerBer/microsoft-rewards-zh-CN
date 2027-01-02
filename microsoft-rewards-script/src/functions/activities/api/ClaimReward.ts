@@ -3,7 +3,7 @@ import { BaseActivity } from '../BaseActivity'
 import { URLs } from '../../../constants/urls'
 
 export class ClaimReward extends BaseActivity {
-    public async claimReward(child: QuestChild, parentId: string) {
+    public async claimReward(child: QuestChild, parentId: string): Promise<boolean> {
         const offerId = child.offerId
 
         const actionId = this.bot.nextActions.reportActivity
@@ -13,12 +13,12 @@ export class ClaimReward extends BaseActivity {
                 'CLAIM-REWARD',
                 `Skipping ${offerId}: "reportActivity" not discovered in bundle`
             )
-            return
+            return false
         }
 
         if (!child.hash) {
             this.bot.logger.warn(this.bot.isMobile, 'CLAIM-REWARD', `Skipping ${offerId}: no live hash on quest child`)
-            return
+            return false
         }
         if (!child.reportable) {
             this.bot.logger.warn(
@@ -26,7 +26,7 @@ export class ClaimReward extends BaseActivity {
                 'CLAIM-REWARD',
                 `Skipping ${offerId}: not reportable (completed/locked/disabled)`
             )
-            return
+            return false
         }
 
         const oldBalance = this.bot.userData.currentPoints
@@ -74,12 +74,14 @@ export class ClaimReward extends BaseActivity {
                     `Reward claimed | offerId=${offerId} | status=${status} | pointsGained=${gained} | currentBalance=${newBalance}`,
                     'green'
                 )
+                return true
             } else {
                 this.bot.logger.warn(
                     this.bot.isMobile,
                     'CLAIM-REWARD',
                     `Claim not acknowledged by server | offerId=${offerId} | status=${status}`
                 )
+                return false
             }
         } catch (error) {
             this.bot.logger.error(
@@ -87,6 +89,7 @@ export class ClaimReward extends BaseActivity {
                 'CLAIM-REWARD',
                 `Error in claimReward | offerId=${offerId} | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 }

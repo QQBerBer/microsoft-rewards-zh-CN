@@ -157,7 +157,7 @@ export class MicrosoftRewardsBot {
 
     /** Categories (per account, per Rewards day) that this config can complete. */
     private plannedCategories(): string[] {
-        const { workers, ensureStreakProtection, experimental, activities } = this.config
+        const { workers, ensureStreakProtection, activities } = this.config
         const cats: string[] = []
         if (ensureStreakProtection) cats.push('streakProtection')
         if (workers.doPunchCards) cats.push('punchCardsMobile', 'punchCardsDesktop')
@@ -174,7 +174,6 @@ export class MicrosoftRewardsBot {
         if (workers.doDesktopSearch) cats.push('desktopSearch')
         if (workers.doBonusSearches) cats.push('bonusSearch')
         if (workers.doClaimBonusPoints) cats.push('claimBonusPoints')
-        if (experimental.edgeBrowsing) cats.push('edgeBrowsing')
         return cats
     }
 
@@ -293,6 +292,19 @@ export class MicrosoftRewardsBot {
     async run(): Promise<void> {
         const totalAccounts = this.accounts.length
         const runStartTime = Date.now()
+
+        if (!this.ledger.isHealthy()) {
+            this.logger.error(
+                'main',
+                'LEDGER',
+                `run-ledger.json is corrupt (${this.ledger.getCorruptReason() ?? 'unknown reason'}). ` +
+                    `A copy was saved to ${this.ledger.getCorruptBackupPath() ?? '(backup failed)'}. ` +
+                    'Refusing to run any account to avoid duplicate or falsely-recorded work - fix or remove the ledger (after keeping the backup) and run again.'
+            )
+            await flushAllWebhooks()
+            process.exitCode = 2
+            return
+        }
 
         this.logger.info(
             'main',
@@ -686,6 +698,16 @@ export class MicrosoftRewardsBot {
             !forceRerun && this.ledger.isCategoryDone(accountEmail, category, ledgerDate)
         const mark = (category: string, meta: { points?: number } = {}): void =>
             this.ledger.markCategory(accountEmail, category, ledgerDate, meta)
+        // Only a confirmed success may mark a category complete for the day.
+        const markIfConfirmed = (category: string, ok: boolean, meta: { points?: number } = {}): void => {
+            if (ok) mark(category, meta)
+            else
+                this.logger.info(
+                    this.isMobile,
+                    'LEDGER',
+                    `Not marking "${category}" complete - result was not confirmed (failed / zero points / dry-run / unconfirmed); it will be retried on the next trigger | account=${accountEmail}`
+                )
+        }
 
         this.accessToken = ''
         this.cookies = { mobile: [], desktop: [] }
@@ -885,12 +907,9 @@ export class MicrosoftRewardsBot {
                 let desktopPoints = 0
                 let bonusPoints = 0
 
-                if (this.config.experimental.edgeBrowsing && !done('edgeBrowsing')) {
+                if (this.config.experimental.edgeBrowsing) {
                     edgeBrowsingTask = this.activities
                         .doEdgeBrowsing(data, edgeBrowsingController.signal)
-                        .then(() => {
-                            mark('edgeBrowsing')
-                        })
                         .catch(error => {
                             this.logger.error(
                                 this.isMobile,
@@ -912,19 +931,20 @@ export class MicrosoftRewardsBot {
                 const pendingPunchMobile = this.config.workers.doPunchCards && !done('punchCardsMobile')
                 const pendingPunchDesktop = this.config.workers.doPunchCards && !done('punchCardsDesktop')
                 const pendingVisualSearch = doVisualSearch && !done('visualSearch')
+                // Tracks whether a search actually ran this run (not just "plan says none needed").
+                let ranMobileSearch = false
+                let ranDesktopSearch = false
+                let ranBonusSearch = false
 
                 if (fullApi) {
                     if (this.config.ensureStreakProtection && !done('streakProtection')) {
-                        await this.activities.doEnsureStreakProtection()
-                        mark('streakProtection')
+                        markIfConfirmed('streakProtection', await this.activities.doEnsureStreakProtection())
                     }
                     if (pendingPunchMobile) {
-                        await this.activities.doPunchCardsMobile(data)
-                        mark('punchCardsMobile')
+                        markIfConfirmed('punchCardsMobile', await this.activities.doPunchCardsMobile(data))
                     }
                     if (this.config.workers.doActivateSearchPerk && !done('activateSearchPerk')) {
-                        await this.activities.doActivateSearchPerk(data)
-                        mark('activateSearchPerk')
+                        markIfConfirmed('activateSearchPerk', await this.activities.doActivateSearchPerk(data))
                     }
 
                     const plan = await this.searchManager.getSearchPoints()
@@ -941,89 +961,86 @@ export class MicrosoftRewardsBot {
                         await executionContext.run({ isMobile: false, account }, async () => {
                             desktopSession = await this.createDesktopSession(account)
                             if (pendingPunchDesktop) {
-                                await this.activities.doPunchCardsDesktop()
-                                mark('punchCardsDesktop')
+                                markIfConfirmed('punchCardsDesktop', await this.activities.doPunchCardsDesktop())
                             }
                             if (pendingVisualSearch) {
-                                await this.activities.doVisualSearch(data)
-                                mark('visualSearch')
+                                const visualPoints = await this.activities.doVisualSearch(data)
+                                if (visualPoints > 0) mark('visualSearch', { points: visualPoints })
+                                else
+                                    this.logger.info(
+                                        this.isMobile,
+                                        'LEDGER',
+                                        `Not marking "visualSearch" complete - pointsGained=${visualPoints}`
+                                    )
                             }
                         })
                         await closeDesktopSession()
                     }
 
                     if (this.config.workers.doDailySet && !done('dailySet')) {
-                        await this.activities.doDailySet(data)
-                        mark('dailySet')
+                        markIfConfirmed('dailySet', await this.activities.doDailySet(data))
                     }
                     if (this.config.workers.doMorePromotions && !done('morePromotions')) {
-                        await this.activities.doMorePromotions(data)
-                        mark('morePromotions')
+                        markIfConfirmed('morePromotions', await this.activities.doMorePromotions(data))
                     }
                     if (this.config.workers.doExtraOffers && this.config.activities.urlReward && !done('extraOffers')) {
-                        await this.activities.doExtraOffers()
-                        mark('extraOffers')
+                        markIfConfirmed('extraOffers', await this.activities.doExtraOffers())
                     }
                     if (this.config.workers.doDesktopAppQuests && !done('desktopAppQuests')) {
-                        await this.activities.doDesktopAppQuests()
-                        mark('desktopAppQuests')
+                        markIfConfirmed('desktopAppQuests', await this.activities.doDesktopAppQuests())
                     }
                     if (appAvailable && this.config.workers.doDailyCheckIn && !done('dailyCheckIn')) {
-                        await this.activities.doDailyCheckIn()
-                        mark('dailyCheckIn')
+                        markIfConfirmed('dailyCheckIn', await this.activities.doDailyCheckIn())
                     }
                     if (appAvailable && this.config.workers.doAppPromotions && appData && !done('appPromotions')) {
-                        await this.activities.doAppPromotions(appData)
-                        mark('appPromotions')
+                        markIfConfirmed('appPromotions', await this.activities.doAppPromotions(appData))
                     }
                     if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
-                        await this.activities.doReadToEarn()
-                        mark('readToEarn')
+                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn())
                     }
 
-                    if (doMobileSearch) mobilePoints = await this.searchManager.searchMobile(account)
-                    if (pendingBonusSearch) bonusPoints = await this.searchManager.bonusMobile(account)
-                    if (doDesktopSearch) desktopPoints = await this.searchManager.searchDesktop(account)
+                    if (doMobileSearch) {
+                        ranMobileSearch = true
+                        mobilePoints = await this.searchManager.searchMobile(account)
+                    }
+                    if (pendingBonusSearch) {
+                        ranBonusSearch = true
+                        bonusPoints = await this.searchManager.bonusMobile(account)
+                    }
+                    if (doDesktopSearch) {
+                        ranDesktopSearch = true
+                        desktopPoints = await this.searchManager.searchDesktop(account)
+                    }
                 } else {
                     if (this.config.ensureStreakProtection && !done('streakProtection')) {
-                        await this.activities.doEnsureStreakProtection()
-                        mark('streakProtection')
+                        markIfConfirmed('streakProtection', await this.activities.doEnsureStreakProtection())
                     }
                     if (this.config.workers.doDailySet && !done('dailySet')) {
-                        await this.activities.doDailySet(data)
-                        mark('dailySet')
+                        markIfConfirmed('dailySet', await this.activities.doDailySet(data))
                     }
                     if (this.config.workers.doActivateSearchPerk && !done('activateSearchPerk')) {
-                        await this.activities.doActivateSearchPerk(data)
-                        mark('activateSearchPerk')
+                        markIfConfirmed('activateSearchPerk', await this.activities.doActivateSearchPerk(data))
                     }
                     if (this.config.workers.doMorePromotions && !done('morePromotions')) {
-                        await this.activities.doMorePromotions(data)
-                        mark('morePromotions')
+                        markIfConfirmed('morePromotions', await this.activities.doMorePromotions(data))
                     }
                     if (this.config.workers.doExtraOffers && this.config.activities.urlReward && !done('extraOffers')) {
-                        await this.activities.doExtraOffers()
-                        mark('extraOffers')
+                        markIfConfirmed('extraOffers', await this.activities.doExtraOffers())
                     }
                     if (this.config.workers.doDesktopAppQuests && !done('desktopAppQuests')) {
-                        await this.activities.doDesktopAppQuests()
-                        mark('desktopAppQuests')
+                        markIfConfirmed('desktopAppQuests', await this.activities.doDesktopAppQuests())
                     }
                     if (appAvailable && this.config.workers.doDailyCheckIn && !done('dailyCheckIn')) {
-                        await this.activities.doDailyCheckIn()
-                        mark('dailyCheckIn')
+                        markIfConfirmed('dailyCheckIn', await this.activities.doDailyCheckIn())
                     }
                     if (appAvailable && this.config.workers.doAppPromotions && appData && !done('appPromotions')) {
-                        await this.activities.doAppPromotions(appData)
-                        mark('appPromotions')
+                        markIfConfirmed('appPromotions', await this.activities.doAppPromotions(appData))
                     }
                     if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
-                        await this.activities.doReadToEarn()
-                        mark('readToEarn')
+                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn())
                     }
                     if (pendingPunchMobile) {
-                        await this.activities.doPunchCardsMobile(data)
-                        mark('punchCardsMobile')
+                        markIfConfirmed('punchCardsMobile', await this.activities.doPunchCardsMobile(data))
                     }
 
                     const plan = await this.searchManager.getSearchPoints()
@@ -1042,19 +1059,29 @@ export class MicrosoftRewardsBot {
                         await executionContext.run({ isMobile: false, account }, async () => {
                             desktopSession = await this.createDesktopSession(account)
                             if (pendingPunchDesktop) {
-                                await this.activities.doPunchCardsDesktop()
-                                mark('punchCardsDesktop')
+                                markIfConfirmed('punchCardsDesktop', await this.activities.doPunchCardsDesktop())
                             }
                             if (pendingVisualSearch) {
-                                await this.activities.doVisualSearch(data)
-                                mark('visualSearch')
+                                const visualPoints = await this.activities.doVisualSearch(data)
+                                if (visualPoints > 0) mark('visualSearch', { points: visualPoints })
+                                else
+                                    this.logger.info(
+                                        this.isMobile,
+                                        'LEDGER',
+                                        `Not marking "visualSearch" complete - pointsGained=${visualPoints}`
+                                    )
                             }
                         })
 
                         const mobileWork = async (): Promise<[number, number]> => {
                             try {
+                                ranMobileSearch = true
                                 const searchPoints = await this.searchManager.searchMobile(account)
-                                const extraPoints = pendingBonusSearch ? await this.searchManager.bonusMobile(account) : 0
+                                let extraPoints = 0
+                                if (pendingBonusSearch) {
+                                    ranBonusSearch = true
+                                    extraPoints = await this.searchManager.bonusMobile(account)
+                                }
                                 return [searchPoints, extraPoints]
                             } finally {
                                 await closeMobileSession()
@@ -1062,6 +1089,7 @@ export class MicrosoftRewardsBot {
                         }
                         const desktopWork = async (): Promise<number> => {
                             try {
+                                ranDesktopSearch = true
                                 return await this.searchManager.searchDesktop(account)
                             } finally {
                                 await closeDesktopSession()
@@ -1072,8 +1100,14 @@ export class MicrosoftRewardsBot {
                     } else {
                         if (apiSearch) await closeMobileSession()
 
-                        if (doMobileSearch) mobilePoints = await this.searchManager.searchMobile(account)
-                        if (pendingBonusSearch) bonusPoints = await this.searchManager.bonusMobile(account)
+                        if (doMobileSearch) {
+                            ranMobileSearch = true
+                            mobilePoints = await this.searchManager.searchMobile(account)
+                        }
+                        if (pendingBonusSearch) {
+                            ranBonusSearch = true
+                            bonusPoints = await this.searchManager.bonusMobile(account)
+                        }
 
                         if (!apiSearch) await closeMobileSession()
 
@@ -1082,14 +1116,20 @@ export class MicrosoftRewardsBot {
                                 desktopSession = await this.createDesktopSession(account)
 
                                 if (pendingPunchDesktop) {
-                                    await this.activities.doPunchCardsDesktop()
-                                    mark('punchCardsDesktop')
+                                    markIfConfirmed('punchCardsDesktop', await this.activities.doPunchCardsDesktop())
                                 }
                                 if (pendingVisualSearch) {
-                                    await this.activities.doVisualSearch(data)
-                                    mark('visualSearch')
+                                    const visualPoints = await this.activities.doVisualSearch(data)
+                                    if (visualPoints > 0) mark('visualSearch', { points: visualPoints })
+                                    else
+                                        this.logger.info(
+                                            this.isMobile,
+                                            'LEDGER',
+                                            `Not marking "visualSearch" complete - pointsGained=${visualPoints}`
+                                        )
                                 }
                                 if (doDesktopSearch && !apiSearch) {
+                                    ranDesktopSearch = true
                                     desktopPoints = await this.searchManager.searchDesktop(account)
                                 }
                             })
@@ -1097,15 +1137,41 @@ export class MicrosoftRewardsBot {
                         }
 
                         if (doDesktopSearch && apiSearch) {
+                            ranDesktopSearch = true
                             desktopPoints = await this.searchManager.searchDesktop(account)
                         }
                     }
                 }
 
-                // Mark search categories only after the branch completed without throwing.
-                if (pendingMobileSearch) mark('mobileSearch', { points: mobilePoints })
-                if (pendingDesktopSearch) mark('desktopSearch', { points: desktopPoints })
-                if (pendingBonusSearch) mark('bonusSearch', { points: bonusPoints })
+                // Mark a search category only when a search actually ran and confirmed points > 0.
+                // "Plan says nothing to do", zero points, or failures leave the category pending.
+                if (pendingMobileSearch) {
+                    if (ranMobileSearch && mobilePoints > 0) mark('mobileSearch', { points: mobilePoints })
+                    else
+                        this.logger.info(
+                            this.isMobile,
+                            'LEDGER',
+                            `Not marking "mobileSearch" complete | ran=${ranMobileSearch} | points=${mobilePoints}`
+                        )
+                }
+                if (pendingDesktopSearch) {
+                    if (ranDesktopSearch && desktopPoints > 0) mark('desktopSearch', { points: desktopPoints })
+                    else
+                        this.logger.info(
+                            this.isMobile,
+                            'LEDGER',
+                            `Not marking "desktopSearch" complete | ran=${ranDesktopSearch} | points=${desktopPoints}`
+                        )
+                }
+                if (pendingBonusSearch) {
+                    if (ranBonusSearch && bonusPoints > 0) mark('bonusSearch', { points: bonusPoints })
+                    else
+                        this.logger.info(
+                            this.isMobile,
+                            'LEDGER',
+                            `Not marking "bonusSearch" complete | ran=${ranBonusSearch} | points=${bonusPoints}`
+                        )
+                }
 
                 this.logger.info(
                     'main',
@@ -1116,8 +1182,7 @@ export class MicrosoftRewardsBot {
                 )
 
                 if (this.config.workers.doClaimBonusPoints && !done('claimBonusPoints')) {
-                    await this.activities.doClaimBonusPoints()
-                    mark('claimBonusPoints')
+                    markIfConfirmed('claimBonusPoints', await this.activities.doClaimBonusPoints())
                 }
 
                 if (edgeBrowsingTask) {

@@ -40,7 +40,8 @@ export class ClaimBonusPoints extends BaseActivity {
         }
     }
 
-    public async claimBonusPoints() {
+    /** @returns true only when pending points are confirmed cleared (or there were none to begin with). */
+    public async claimBonusPoints(): Promise<boolean> {
         const actionId = this.bot.nextActions.reportClaimAllPoints
         const oldBalance = this.bot.userData.currentPoints
 
@@ -56,10 +57,18 @@ export class ClaimBonusPoints extends BaseActivity {
                 'CLAIM-BONUS-POINTS',
                 'Skipping: "reportClaimAllPoints" action id not discovered in bundle'
             )
-            return
+            return false
         }
 
         const before = await this.readClaimableState()
+
+        if (!before) {
+            this.bot.logger.warn(
+                this.bot.isMobile,
+                'CLAIM-BONUS-POINTS',
+                'Could not read the claimable-points state - try once and verify result'
+            )
+        }
 
         if (before && before.claimable <= 0) {
             this.bot.logger.info(
@@ -68,7 +77,7 @@ export class ClaimBonusPoints extends BaseActivity {
                 `No claimable points pending - nothing to claim | currentBalance=${before.availablePoints ?? oldBalance}`,
                 'green'
             )
-            return
+            return true
         }
 
         if (before) {
@@ -76,12 +85,6 @@ export class ClaimBonusPoints extends BaseActivity {
                 this.bot.isMobile,
                 'CLAIM-BONUS-POINTS',
                 `Claimable points detected | points=${before.claimable} | balance=${before.availablePoints ?? oldBalance} | breakdown=${before.breakdown ?? 'n/a'}`
-            )
-        } else {
-            this.bot.logger.warn(
-                this.bot.isMobile,
-                'CLAIM-BONUS-POINTS',
-                'Could not read the claimable-points banner - trying reportClaimAllPoints once'
             )
         }
 
@@ -130,7 +133,7 @@ export class ClaimBonusPoints extends BaseActivity {
                     }
 
                     await this.bot.utils.wait(this.bot.utils.randomDelay(5000, 10000))
-                    return
+                    return true
                 }
 
                 this.bot.logger.info(
@@ -151,12 +154,14 @@ export class ClaimBonusPoints extends BaseActivity {
                 'CLAIM-BONUS-POINTS',
                 `Claimable points still pending after ${maxAttempts} attempt(s) | lastStatus=${lastStatus} - please check the Rewards dashboard manually`
             )
+            return false
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,
                 'CLAIM-BONUS-POINTS',
                 `Error in claimBonusPoints | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 }

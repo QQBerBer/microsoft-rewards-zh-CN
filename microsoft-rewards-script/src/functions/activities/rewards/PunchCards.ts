@@ -4,20 +4,21 @@ import type { ParentQuest, QuestChild } from '../../../browser/ReactFunc'
 import type { BasePromotion, DashboardData, PunchCard } from '../../../interface/DashboardData'
 
 export class PunchCards extends BaseActivity {
-    public async runMobile(data: DashboardData): Promise<void> {
+    public async runMobile(data: DashboardData): Promise<boolean> {
         try {
-            await this.run(data)
+            return await this.run(data)
         } catch (error) {
             this.bot.logger.error(
                 'main',
                 'PUNCHCARD',
                 `Mobile punchcards failed | ${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 
-    public async runDesktop(): Promise<void> {
-        if (!this.bot.config.workers.doPunchCards) return
+    public async runDesktop(): Promise<boolean> {
+        if (!this.bot.config.workers.doPunchCards) return true
 
         let data: DashboardData
         try {
@@ -28,23 +29,24 @@ export class PunchCards extends BaseActivity {
                 'PUNCHCARD',
                 `Desktop punchcard data unavailable | ${error instanceof Error ? error.message : String(error)}`
             )
-            return
+            return false
         }
 
         try {
-            await this.run(data)
+            return await this.run(data)
         } catch (error) {
             this.bot.logger.error(
                 'main',
                 'PUNCHCARD',
                 `Desktop punchcards failed | ${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 
-    private async run(data: DashboardData): Promise<void> {
+    private async run(data: DashboardData): Promise<boolean> {
         const parents = await this.getParentQuests()
-        if (!parents) return
+        if (!parents) return false
 
         const apiById = new Map(
             (data.dashboard.punchCards ?? [])
@@ -59,7 +61,7 @@ export class PunchCards extends BaseActivity {
 
         if (!pending.length) {
             this.bot.logger.info(this.bot.isMobile, 'PUNCHCARD', 'No actionable quests')
-            return
+            return true
         }
 
         this.bot.logger.info(
@@ -68,10 +70,13 @@ export class PunchCards extends BaseActivity {
             `Found ${pending.length} incomplete quest(s) | apiMatched=${pending.filter(parent => apiById.has(parent.offerId)).length}`
         )
 
+        let allOk = true
         for (const parent of pending) {
             try {
-                await this.solvePunchCard(parent, apiById.get(parent.offerId))
+                const ok = await this.solvePunchCard(parent, apiById.get(parent.offerId))
+                if (!ok) allOk = false
             } catch (error) {
+                allOk = false
                 this.bot.logger.error(
                     this.bot.isMobile,
                     'PUNCHCARD',
@@ -82,7 +87,8 @@ export class PunchCards extends BaseActivity {
             }
         }
 
-        this.bot.logger.info(this.bot.isMobile, 'PUNCHCARD', 'Finished processing quests')
+        this.bot.logger.info(this.bot.isMobile, 'PUNCHCARD', `Finished processing quests | confirmed=${allOk}`)
+        return allOk
     }
 
     private async getParentQuests(): Promise<ParentQuest[] | null> {
@@ -130,11 +136,12 @@ export class PunchCards extends BaseActivity {
         }
     }
 
-    private async solvePunchCard(parent: ParentQuest, apiCard: PunchCard | undefined): Promise<void> {
+    private async solvePunchCard(parent: ParentQuest, apiCard: PunchCard | undefined): Promise<boolean> {
         const parentId = parent.offerId
         const title = parent.title || apiCard?.parentPromotion?.title || parentId
         const children = await this.getQuestChildren(parentId, title)
-        if (!children) return
+        if (children === null) return false
+        if (!children.length) return true
 
         const apiChildById = new Map(
             (apiCard?.childPromotions ?? [])
@@ -156,6 +163,7 @@ export class PunchCards extends BaseActivity {
         const startBalance = this.bot.userData.currentPoints
         let reported = 0
         let remaining = 0
+        let allOk = true
 
         for (const child of ordered) {
             const apiChild = apiChildById.get(child.offerId)
@@ -186,9 +194,9 @@ export class PunchCards extends BaseActivity {
                     )
                     continue
                 }
-                await this.bot.activities.doClaimReward(child, parentId)
+                if (!(await this.bot.activities.doClaimReward(child, parentId))) allOk = false
             } else {
-                await this.reportQuestChild(child, parentId)
+                if (!(await this.reportQuestChild(child, parentId))) allOk = false
             }
 
             reported += 1
@@ -199,12 +207,13 @@ export class PunchCards extends BaseActivity {
         this.bot.logger.info(
             this.bot.isMobile,
             'PUNCHCARD',
-            `Quest "${title}" ${remaining === 0 ? 'COMPLETE' : 'in progress'} | reported=${reported}` +
+            `Quest "${title}" ${allOk && remaining === 0 ? 'COMPLETE' : 'in progress'} | reported=${reported}` +
                 `${remaining ? ` | remaining=${remaining}` : ''} | pointsGained=${gained}` +
                 ` | currentBalance=${this.bot.userData.currentPoints}` +
                 `${parent.pointProgressMax > 0 ? ` | targetPoints=${parent.pointProgressMax}` : ''}`,
-            gained > 0 ? 'green' : undefined
+            allOk && gained > 0 ? 'green' : undefined
         )
+        return allOk
     }
 
     private async getQuestChildren(parentId: string, title: string): Promise<QuestChild[] | null> {
@@ -219,7 +228,6 @@ export class PunchCards extends BaseActivity {
             const children = this.bot.browser.react.snapshotQuestPage(html)
             if (!children.length) {
                 this.bot.logger.info(this.bot.isMobile, 'PUNCHCARD', `No actionable children for "${title}"`)
-                return null
             }
             return children
         } catch (error) {
@@ -232,7 +240,7 @@ export class PunchCards extends BaseActivity {
         }
     }
 
-    private async reportQuestChild(child: QuestChild, parentId: string): Promise<void> {
+    private async reportQuestChild(child: QuestChild, parentId: string): Promise<boolean> {
         const actionId = this.bot.nextActions.reportActivity
         if (!actionId) {
             this.bot.logger.warn(
@@ -240,11 +248,11 @@ export class PunchCards extends BaseActivity {
                 'PUNCHCARD',
                 `Skip ${child.offerId}: "reportActivity" was not discovered`
             )
-            return
+            return false
         }
         if (!child.hash) {
             this.bot.logger.warn(this.bot.isMobile, 'PUNCHCARD', `Skip ${child.offerId}: no live hash`)
-            return
+            return false
         }
 
         const oldBalance = this.bot.userData.currentPoints
@@ -282,6 +290,7 @@ export class PunchCards extends BaseActivity {
                     ` | pointsGained=${gained} | currentBalance=${newBalance}`,
                 gained > 0 || acknowledged ? 'green' : undefined
             )
+            return acknowledged || gained > 0
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,
@@ -290,6 +299,7 @@ export class PunchCards extends BaseActivity {
                     error instanceof Error ? error.message : String(error)
                 }`
             )
+            return false
         }
     }
 

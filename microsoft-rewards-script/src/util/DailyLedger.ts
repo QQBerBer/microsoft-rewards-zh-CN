@@ -119,12 +119,73 @@ function normalise(data: unknown): LedgerData {
 export class DailyLedger {
     private readonly file: string
     private data: LedgerData
+    private corruptReason: string | null = null
+    private corruptBackup: string | null = null
 
     constructor(sessionPath: string) {
         const dir = path.resolve(process.cwd(), sessionPath)
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
         this.file = path.join(dir, 'run-ledger.json')
         this.data = this.read()
+    }
+
+    isHealthy(): boolean {
+        return this.corruptReason === null
+    }
+
+    getCorruptReason(): string | null {
+        return this.corruptReason
+    }
+
+    getCorruptBackupPath(): string | null {
+        return this.corruptBackup
+    }
+
+    private markCorrupt(reason: string): LedgerData {
+        if (this.corruptReason === null) {
+            try {
+                const backup = `${this.file}.corrupt-${Date.now()}`
+                fs.copyFileSync(this.file, backup)
+                this.corruptBackup = backup
+            } catch {}
+            this.corruptReason = reason
+        }
+        return emptyLedger()
+    }
+
+    private withLock<T>(fn: () => T): T {
+        if (this.corruptReason !== null) {
+            throw new Error(`run-ledger.json is corrupt (${this.corruptReason}); refusing to modify it`)
+        }
+        const lockFile = `${this.file}.lock`
+        const deadline = Date.now() + 5000
+        let fd: number | null = null
+        while (fd === null) {
+            try {
+                fd = fs.openSync(lockFile, 'wx', 0o600)
+            } catch (error) {
+                if ((error as { code?: string }).code !== 'EEXIST') throw error
+                try {
+                    const stat = fs.statSync(lockFile)
+                    if (Date.now() - stat.mtimeMs > 10000) {
+                        fs.unlinkSync(lockFile)
+                        continue
+                    }
+                } catch {}
+                if (Date.now() > deadline) throw new Error(`Timed out waiting for ledger lock: ${lockFile}`)
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+            }
+        }
+        try {
+            return fn()
+        } finally {
+            try {
+                if (fd !== null) fs.closeSync(fd)
+            } catch {}
+            try {
+                fs.unlinkSync(lockFile)
+            } catch {}
+        }
     }
 
     /** Rewards/ledger day key in the configured TZ (YYYY-MM-DD). */
@@ -144,19 +205,32 @@ export class DailyLedger {
     }
 
     private read(): LedgerData {
+        if (!fs.existsSync(this.file)) return emptyLedger()
+        let parsed: unknown
         try {
-            if (!fs.existsSync(this.file)) return emptyLedger()
-            return normalise(JSON.parse(fs.readFileSync(this.file, 'utf8')))
-        } catch {
-            try {
-                fs.copyFileSync(this.file, `${this.file}.corrupt-${Date.now()}`)
-            } catch {}
-            return emptyLedger()
+            parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'))
+        } catch (error) {
+            return this.markCorrupt(`invalid JSON: ${error instanceof Error ? error.message : String(error)}`)
+        }
+        if (!isRecord(parsed)) return this.markCorrupt('root value is not an object')
+        const shapeOk =
+            (parsed.version === undefined || parsed.version === 1) &&
+            (parsed.days === undefined || isRecord(parsed.days)) &&
+            (parsed.botWarnings === undefined || isRecord(parsed.botWarnings)) &&
+            (parsed.audit === undefined || Array.isArray(parsed.audit))
+        if (!shapeOk) return this.markCorrupt('unexpected schema')
+        try {
+            return normalise(parsed)
+        } catch (error) {
+            return this.markCorrupt(`could not normalise ledger: ${error instanceof Error ? error.message : String(error)}`)
         }
     }
 
     private reload(): void {
         this.data = this.read()
+        if (this.corruptReason !== null) {
+            throw new Error(`run-ledger.json is corrupt (${this.corruptReason}); refusing to continue`)
+        }
     }
 
     private save(): void {
@@ -186,37 +260,43 @@ export class DailyLedger {
     }
 
     markCategory(email: string, category: string, date: string, meta: { points?: number } = {}): void {
-        this.reload()
-        const account = this.ensureDay(email, date)
-        account.categories[category] = { doneAt: new Date().toISOString(), ...meta }
-        this.pruneDays()
-        this.save()
+        this.withLock(() => {
+            this.reload()
+            const account = this.ensureDay(email, date)
+            account.categories[category] = { doneAt: new Date().toISOString(), ...meta }
+            this.pruneDays()
+            this.save()
+        })
     }
 
     recordRun(email: string, date: string, info: { source: string; forced: boolean; outcome?: string }): void {
-        this.reload()
-        const at = new Date().toISOString()
-        const account = this.ensureDay(email, date)
-        account.runs.push({ at, source: info.source, forced: info.forced, ...(info.outcome ? { outcome: info.outcome } : {}) })
-        if (account.runs.length > 30) account.runs.splice(0, account.runs.length - 30)
-        if (info.forced) {
-            this.appendAuditInternal({
-                at,
-                type: 'force-rerun',
-                email,
-                date,
-                source: info.source
-            })
-        }
-        this.pruneDays()
-        this.save()
+        this.withLock(() => {
+            this.reload()
+            const at = new Date().toISOString()
+            const account = this.ensureDay(email, date)
+            account.runs.push({ at, source: info.source, forced: info.forced, ...(info.outcome ? { outcome: info.outcome } : {}) })
+            if (account.runs.length > 30) account.runs.splice(0, account.runs.length - 30)
+            if (info.forced) {
+                this.appendAuditInternal({
+                    at,
+                    type: 'force-rerun',
+                    email,
+                    date,
+                    source: info.source
+                })
+            }
+            this.pruneDays()
+            this.save()
+        })
     }
 
     appendAudit(entry: { at?: string; type: string; [key: string]: unknown }): void {
-        this.reload()
-        const { at, ...rest } = entry
-        this.appendAuditInternal({ at: at ?? new Date().toISOString(), ...rest })
-        this.save()
+        this.withLock(() => {
+            this.reload()
+            const { at, ...rest } = entry
+            this.appendAuditInternal({ at: at ?? new Date().toISOString(), ...rest })
+            this.save()
+        })
     }
 
     private appendAuditInternal(entry: LedgerAuditEntry): void {
@@ -230,67 +310,71 @@ export class DailyLedger {
     }
 
     recordBotWarning(email: string, options: { days: number; source?: string; note?: string }): BotWarningState {
-        this.reload()
-        const now = new Date()
-        const until = new Date(now.getTime() + Math.max(1, options.days) * 24 * 60 * 60 * 1000)
-        const existing = this.data.botWarnings[email]
-        const history = existing?.history ?? []
-        history.push({
-            at: now.toISOString(),
-            event: existing?.active ? 'cooldown-extended' : 'detected',
-            ...(options.note ? { note: options.note } : {}),
-            ...(options.source ? { source: options.source } : {})
+        return this.withLock(() => {
+            this.reload()
+            const now = new Date()
+            const until = new Date(now.getTime() + Math.max(1, options.days) * 24 * 60 * 60 * 1000)
+            const existing = this.data.botWarnings[email]
+            const history = existing?.history ?? []
+            history.push({
+                at: now.toISOString(),
+                event: existing?.active ? 'cooldown-extended' : 'detected',
+                ...(options.note ? { note: options.note } : {}),
+                ...(options.source ? { source: options.source } : {})
+            })
+            const state: BotWarningState = {
+                active: true,
+                detectedAt: existing?.active ? existing.detectedAt : now.toISOString(),
+                lastSeenAt: now.toISOString(),
+                cooldownUntil: until.toISOString(),
+                history: history.slice(-50)
+            }
+            this.data.botWarnings[email] = state
+            this.appendAuditInternal({
+                at: now.toISOString(),
+                type: 'bot-warning-detected',
+                email,
+                cooldownUntil: state.cooldownUntil,
+                source: options.source ?? 'run'
+            })
+            this.save()
+            return state
         })
-        const state: BotWarningState = {
-            active: true,
-            detectedAt: existing?.active ? existing.detectedAt : now.toISOString(),
-            lastSeenAt: now.toISOString(),
-            cooldownUntil: until.toISOString(),
-            history: history.slice(-50)
-        }
-        this.data.botWarnings[email] = state
-        this.appendAuditInternal({
-            at: now.toISOString(),
-            type: 'bot-warning-detected',
-            email,
-            cooldownUntil: state.cooldownUntil,
-            source: options.source ?? 'run'
-        })
-        this.save()
-        return state
     }
 
     /** Manual release is always recorded in history and audit. */
     clearBotWarning(email: string, options: { note?: string; source?: string } = {}): BotWarningState | null {
-        this.reload()
-        const existing = this.data.botWarnings[email]
-        if (!existing) return null
-        const now = new Date().toISOString()
-        const state: BotWarningState = {
-            ...existing,
-            active: false,
-            clearedAt: now,
-            clearSource: options.source ?? 'manual',
-            ...(options.note ? { clearNote: options.note } : {}),
-            history: [
-                ...(existing.history ?? []),
-                {
-                    at: now,
-                    event: 'cleared-manually',
-                    ...(options.note ? { note: options.note } : {}),
-                    ...(options.source ? { source: options.source } : {})
-                }
-            ].slice(-50)
-        }
-        this.data.botWarnings[email] = state
-        this.appendAuditInternal({
-            at: now,
-            type: 'bot-warning-cleared',
-            email,
-            note: options.note ?? '',
-            source: options.source ?? 'manual'
+        return this.withLock(() => {
+            this.reload()
+            const existing = this.data.botWarnings[email]
+            if (!existing) return null
+            const now = new Date().toISOString()
+            const state: BotWarningState = {
+                ...existing,
+                active: false,
+                clearedAt: now,
+                clearSource: options.source ?? 'manual',
+                ...(options.note ? { clearNote: options.note } : {}),
+                history: [
+                    ...(existing.history ?? []),
+                    {
+                        at: now,
+                        event: 'cleared-manually',
+                        ...(options.note ? { note: options.note } : {}),
+                        ...(options.source ? { source: options.source } : {})
+                    }
+                ].slice(-50)
+            }
+            this.data.botWarnings[email] = state
+            this.appendAuditInternal({
+                at: now,
+                type: 'bot-warning-cleared',
+                email,
+                note: options.note ?? '',
+                source: options.source ?? 'manual'
+            })
+            this.save()
+            return state
         })
-        this.save()
-        return state
     }
 }

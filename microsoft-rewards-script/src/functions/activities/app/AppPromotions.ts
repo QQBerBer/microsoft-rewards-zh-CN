@@ -2,7 +2,8 @@ import { BaseActivity } from '../BaseActivity'
 import type { AppDashboardData } from '../../../interface/AppDashBoardData'
 
 export class AppPromotions extends BaseActivity {
-    public async run(data: AppDashboardData): Promise<void> {
+    /** @returns true only when every pending app promotion was confirmed (or none were pending). */
+    public async run(data: AppDashboardData): Promise<boolean> {
         const pending = data.response.promotions.filter(promotion => {
             const attributes = promotion.attributes
             return (
@@ -18,7 +19,7 @@ export class AppPromotions extends BaseActivity {
                 'APP-PROMOTIONS',
                 'All "App Promotions" items have already been completed'
             )
-            return
+            return true
         }
 
         this.bot.logger.info(
@@ -26,12 +27,15 @@ export class AppPromotions extends BaseActivity {
             'APP-PROMOTIONS',
             `Started solving "App Promotions" items | remaining=${pending.length}`
         )
+        let allOk = true
         for (const [index, promotion] of pending.entries()) {
-            await this.bot.activities.doAppReward(promotion)
+            const ok = await this.bot.activities.doAppReward(promotion)
+            if (!ok) allOk = false
             if (index < pending.length - 1) {
                 await this.bot.utils.wait(this.bot.utils.randomDelay(5000, 15000))
             }
         }
-        this.bot.logger.info(this.bot.isMobile, 'APP-PROMOTIONS', 'Finished processing "App Promotions" items')
+        this.bot.logger.info(this.bot.isMobile, 'APP-PROMOTIONS', `Finished processing "App Promotions" items | confirmed=${allOk}`)
+        return allOk
     }
 }

@@ -57,7 +57,7 @@ export class DesktopAppQuest {
         this.bot = bot
     }
 
-    async run(): Promise<void> {
+    async run(): Promise<boolean> {
         const tag = 'DESKTOP-APP-QUEST'
 
         try {
@@ -66,13 +66,13 @@ export class DesktopAppQuest {
             const earnHtml = await this.requestText(URLs.rewards.earn, URLs.rewards.referer)
             if (!earnHtml) {
                 this.bot.logger.warn(this.bot.isMobile, tag, 'Could not load /earn with the desktop app identity')
-                return
+                return false
             }
 
             const parentIds = this.extractParentIds(earnHtml)
             if (!parentIds.length) {
                 this.bot.logger.info(this.bot.isMobile, tag, 'No desktop app weekly quest is live this week')
-                return
+                return true
             }
 
             const actionId = await this.resolveReportActivityAction(earnHtml)
@@ -82,24 +82,28 @@ export class DesktopAppQuest {
                     tag,
                     'Could not resolve the reportActivity server action; skipping this run'
                 )
-                return
+                return false
             }
 
             const deploymentId = this.extractDeploymentId(earnHtml)
 
+            let allOk = true
             for (const parentId of parentIds) {
-                await this.runQuest(parentId, actionId, deploymentId)
+                const ok = await this.runQuest(parentId, actionId, deploymentId)
+                if (!ok) allOk = false
             }
+            return allOk
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,
                 tag,
                 `Unexpected failure | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 
-    private async runQuest(parentId: string, actionId: string, deploymentId: string): Promise<void> {
+    private async runQuest(parentId: string, actionId: string, deploymentId: string): Promise<boolean> {
         const tag = 'DESKTOP-APP-QUEST'
         const questUrl = URLs.rewards.quest(encodeURIComponent(parentId))
 
@@ -108,7 +112,7 @@ export class DesktopAppQuest {
         const questHtml = await this.requestText(questUrl, URLs.rewards.earn)
         if (!questHtml) {
             this.bot.logger.warn(this.bot.isMobile, tag, `Could not load quest page: ${parentId}`)
-            return
+            return false
         }
 
         const children = this.parseChildren(questHtml)
@@ -122,12 +126,12 @@ export class DesktopAppQuest {
 
         if (!children.length) {
             this.bot.logger.debug(this.bot.isMobile, tag, 'No child activities parsed; quest may be finished or not started')
-            return
+            return false
         }
 
         if (!pending.length) {
             this.bot.logger.info(this.bot.isMobile, tag, 'Today\'s desktop app activity is already completed')
-            return
+            return true
         }
 
         for (const child of pending) {
@@ -159,22 +163,28 @@ export class DesktopAppQuest {
         const verifiedHtml = await this.requestText(questUrl, questUrl)
         if (!verifiedHtml) {
             this.bot.logger.warn(this.bot.isMobile, tag, 'Could not reload the quest page to verify progress')
-            return
+            return false
         }
 
         const after = this.parseChildren(verifiedHtml)
         // Completed children disappear from the quest page, so absence is the
         // strongest completion signal; fall back to isCompleted when present.
+        const afterById = new Map(after.map(child => [child.offerId, child]))
         const afterIds = new Set(after.map(child => child.offerId))
         const completedNow = children.filter(child => child.isCompleted || !afterIds.has(child.offerId)).length
         const total = children.length
+        const pendingStillOpen = pending.filter(child => {
+            const still = afterById.get(child.offerId)
+            return still !== undefined && !still.isCompleted
+        }).length
         const points = this.extractPoints(verifiedHtml)
 
         this.bot.logger.info(
             this.bot.isMobile,
             tag,
-            `Verification | completed=${completedNow}/${total} | questPoints=${points ?? 'unknown'}`
+            `Verification | completed=${completedNow}/${total} | pendingStillOpen=${pendingStillOpen} | questPoints=${points ?? 'unknown'} | confirmed=${pendingStillOpen === 0}`
         )
+        return pendingStillOpen === 0
     }
 
     private async submitChild(

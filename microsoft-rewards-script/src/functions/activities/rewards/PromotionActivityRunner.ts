@@ -2,14 +2,17 @@ import { BaseActivity } from '../BaseActivity'
 import type { BasePromotion } from '../../../interface/DashboardData'
 
 export class PromotionActivityRunner extends BaseActivity {
-    public async run(promotions: BasePromotion[]): Promise<void> {
+    public async run(promotions: BasePromotion[]): Promise<boolean> {
+        let allOk = true
         for (const [index, promotion] of promotions.entries()) {
             try {
-                await this.runPromotion(promotion)
+                const ok = await this.runPromotion(promotion)
+                if (!ok) allOk = false
                 if (index < promotions.length - 1) {
                     await this.bot.utils.wait(this.bot.utils.randomDelay(5000, 15000))
                 }
             } catch (error) {
+                allOk = false
                 this.bot.logger.error(
                     this.bot.isMobile,
                     'ACTIVITY',
@@ -19,9 +22,10 @@ export class PromotionActivityRunner extends BaseActivity {
                 )
             }
         }
+        return allOk
     }
 
-    private async runPromotion(promotion: BasePromotion): Promise<void> {
+    private async runPromotion(promotion: BasePromotion): Promise<boolean> {
         const type = promotion.promotionType?.toLowerCase() ?? ''
         const name = promotion.name?.toLowerCase() ?? ''
         const offerId = promotion.offerId
@@ -40,17 +44,18 @@ export class PromotionActivityRunner extends BaseActivity {
                     promotion.promotionType
                 }"`
             )
-            return
+            // Unsupported by this script, not a failure of an attempted step.
+            return true
         }
 
         const isSearchOnBing = name.includes('exploreonbing')
         if (isSearchOnBing && !this.bot.config.activities.searchOnBing) {
             this.logDisabled('SearchOnBing', offerId)
-            return
+            return true
         }
         if (!isSearchOnBing && !this.bot.config.activities.urlReward) {
             this.logDisabled('UrlReward', offerId)
-            return
+            return true
         }
 
         if (isSearchOnBing) {
@@ -60,8 +65,7 @@ export class PromotionActivityRunner extends BaseActivity {
                 `Found activity type "SearchOnBing" | title="${promotion.title}" | offerId=${offerId}`
             )
             const page = this.bot.isMobile ? this.bot.mainMobilePage : this.bot.mainDesktopPage
-            await this.bot.activities.doSearchOnBing(promotion, page)
-            return
+            return await this.bot.activities.doSearchOnBing(promotion, page)
         }
 
         this.bot.logger.info(
@@ -69,7 +73,7 @@ export class PromotionActivityRunner extends BaseActivity {
             'ACTIVITY',
             `Found activity type "UrlReward" | title="${promotion.title}" | offerId=${offerId}`
         )
-        await this.bot.activities.doUrlReward(promotion)
+        return await this.bot.activities.doUrlReward(promotion)
     }
 
     private logDisabled(activity: string, offerId: string): void {

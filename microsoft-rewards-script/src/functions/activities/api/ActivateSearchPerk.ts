@@ -46,7 +46,7 @@ export function detectSearchMultiplierPerk(dashboard: Dashboard): SearchMultipli
 }
 
 export class ActivateSearchPerk extends BaseActivity {
-    public async activate(data: DashboardData) {
+    public async activate(data: DashboardData): Promise<boolean> {
         const perk = detectSearchMultiplierPerk(data.dashboard)
         if (!perk) {
             this.bot.logger.debug(
@@ -54,7 +54,7 @@ export class ActivateSearchPerk extends BaseActivity {
                 'ACTIVATE-SEARCH-PERK',
                 'No search-multiplier perk present on the dashboard'
             )
-            return
+            return true
         }
 
         const live = await this.bot.browser.func.ensureOffer(perk.offerId)
@@ -64,7 +64,7 @@ export class ActivateSearchPerk extends BaseActivity {
                 'ACTIVATE-SEARCH-PERK',
                 `${perk.multiplier}x search perk present in dashboard but missing from the page snapshot - cannot activate | offerId=${perk.offerId}`
             )
-            return
+            return false
         }
 
         if (!live.reportable) {
@@ -74,7 +74,7 @@ export class ActivateSearchPerk extends BaseActivity {
                 `${perk.multiplier}x search perk already active (or not activatable) | offerId=${perk.offerId}`,
                 'green'
             )
-            return
+            return true
         }
 
         const actionId = this.bot.nextActions.reportActivity
@@ -84,7 +84,7 @@ export class ActivateSearchPerk extends BaseActivity {
                 'ACTIVATE-SEARCH-PERK',
                 'Skipping: "reportActivity" action id not discovered in bundle'
             )
-            return
+            return false
         }
 
         const activityType = live.activityType ?? 11
@@ -128,12 +128,14 @@ export class ActivateSearchPerk extends BaseActivity {
             }
 
             await this.bot.utils.wait(this.bot.utils.randomDelay(5000, 10000))
+            return acknowledged
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,
                 'ACTIVATE-SEARCH-PERK',
                 `Error activating search perk | offerId=${perk.offerId} | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 }

@@ -10,14 +10,14 @@ export class AppReward extends BaseActivity {
 
     private oldBalance: number = this.bot.userData.currentPoints
 
-    public async doAppReward(promotion: Promotion) {
+    public async doAppReward(promotion: Promotion): Promise<boolean> {
         if (!this.bot.accessToken) {
             this.bot.logger.warn(
                 this.bot.isMobile,
                 'APP-REWARD',
                 'Skipping: App access token not available, this activity requires it!'
             )
-            return
+            return false
         }
 
         const offerId = promotion.attributes['offerid']
@@ -105,12 +105,14 @@ export class AppReward extends BaseActivity {
                 'APP-REWARD',
                 `Finished AppReward | offerId=${offerId} | currentBalance=${this.bot.userData.currentPoints}`
             )
+            return this.gainedPoints > 0
         } catch (error) {
             this.bot.logger.error(
                 this.bot.isMobile,
                 'APP-REWARD',
                 `Error in doAppReward | offerId=${offerId} | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 }

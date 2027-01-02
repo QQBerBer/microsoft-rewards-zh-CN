@@ -34,7 +34,13 @@ const CREDIT_RECHECK_DELAYS = [2500, 4000, 6000, 8000]
  * - balance is re-read with backoff before deciding whether points arrived.
  */
 export class ExtraOffers extends BaseActivity {
-    public async run(): Promise<void> {
+    /**
+     * @returns true only when the sweep actually confirmed completion:
+     *   - snapshot fetched and there were no pending known-type offers, or
+     *   - every reported offer showed a confirmed balance increase.
+     * dry-run, failed snapshot, skipped/unknown-only results and unconfirmed credits return false.
+     */
+    public async run(): Promise<boolean> {
         const refreshed = await this.bot.browser.func.refreshEarnSnapshot()
         const zhSnapshot = await this.bot.browser.func.fetchEarnSnapshotForLanguage(ZH_LANG)
 
@@ -46,7 +52,7 @@ export class ExtraOffers extends BaseActivity {
                 LOG_TAG,
                 'Could not refresh the /earn snapshot - skipping the remaining offer sweep'
             )
-            return
+            return false
         }
 
         const candidates: ParsedOffer[] = []
@@ -90,7 +96,7 @@ export class ExtraOffers extends BaseActivity {
                 LOG_TAG,
                 `No additional reportable offers with known type on the Earn page${skippedUnknown.length ? ` | skippedUnknownType=${skippedUnknown.length}` : ''}`
             )
-            return
+            return true
         }
 
         const dryRun = Boolean(this.bot.config.extraOffersDryRun)
@@ -113,9 +119,12 @@ export class ExtraOffers extends BaseActivity {
                     `[dry-run] Would report | title="${offer.title || offer.offerId}" | offerId=${offer.offerId} | points=${offer.points} | activityType=${offer.activityType}`
                 )
             }
-            return
+            // Dry-run is deliberately NOT a completed sweep: the category stays pending
+            // so turning dry-run off later the same day will still report these offers.
+            return false
         }
 
+        let allOk = true
         for (const [index, offer] of pending.entries()) {
             this.bot.logger.info(
                 this.bot.isMobile,
@@ -123,8 +132,10 @@ export class ExtraOffers extends BaseActivity {
                 `Solving "${offer.title || offer.offerId}" | offerId=${offer.offerId} | points=${offer.points} | activityType=${offer.activityType}`
             )
             try {
-                await this.reportOffer(offer)
+                const ok = await this.reportOffer(offer)
+                if (!ok) allOk = false
             } catch (error) {
+                allOk = false
                 this.bot.logger.error(
                     this.bot.isMobile,
                     LOG_TAG,
@@ -139,18 +150,19 @@ export class ExtraOffers extends BaseActivity {
             }
         }
 
-        this.bot.logger.info(this.bot.isMobile, LOG_TAG, 'Finished processing remaining Earn page offers')
+        this.bot.logger.info(this.bot.isMobile, LOG_TAG, `Finished processing remaining Earn page offers | confirmed=${allOk}`)
+        return allOk
     }
 
-    private async reportOffer(offer: ParsedOffer): Promise<void> {
+    private async reportOffer(offer: ParsedOffer): Promise<boolean> {
         const actionId = this.bot.nextActions.reportActivity
         if (!actionId) {
             this.bot.logger.warn(this.bot.isMobile, LOG_TAG, `Skipping ${offer.offerId}: "reportActivity" not discovered`)
-            return
+            return false
         }
         if (!offer.hash) {
             this.bot.logger.warn(this.bot.isMobile, LOG_TAG, `Skipping ${offer.offerId}: no live hash`)
-            return
+            return false
         }
         if (offer.activityType === null || !KNOWN_URL_REWARD_ACTIVITY_TYPES.has(offer.activityType)) {
             this.bot.logger.warn(
@@ -158,7 +170,7 @@ export class ExtraOffers extends BaseActivity {
                 LOG_TAG,
                 `Skipping ${offer.offerId}: activityType=${offer.activityType === null ? 'missing' : offer.activityType} is not a known type (safe-mode, refusing to guess)`
             )
-            return
+            return false
         }
 
         const activityType = offer.activityType
@@ -218,5 +230,6 @@ export class ExtraOffers extends BaseActivity {
                 ` | pointsGained=${gainedPoints} | currentBalance=${newBalance} | confirmed=${confirmed}${confirmed ? '' : ' | credit not observed yet - may arrive later'}`,
             gainedPoints > 0 ? 'green' : undefined
         )
+        return confirmed && gainedPoints > 0
     }
 }

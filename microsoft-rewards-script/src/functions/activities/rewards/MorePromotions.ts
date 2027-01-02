@@ -3,7 +3,8 @@ import type { BasePromotion, DashboardData } from '../../../interface/DashboardD
 import { PromotionActivityRunner } from './PromotionActivityRunner'
 
 export class MorePromotions extends BaseActivity {
-    public async run(data: DashboardData): Promise<void> {
+    /** @returns true only when all pending promotions were confirmed completed (or none were pending). */
+    public async run(data: DashboardData): Promise<boolean> {
         const promotions = [
             ...new Map(
                 [
@@ -22,7 +23,7 @@ export class MorePromotions extends BaseActivity {
                 'MORE-PROMOTIONS',
                 'All "More Promotions" items have already been completed'
             )
-            return
+            return true
         }
 
         this.bot.logger.info(
@@ -30,8 +31,13 @@ export class MorePromotions extends BaseActivity {
             'MORE-PROMOTIONS',
             `Started solving "More Promotions" items | remaining=${pending.length}`
         )
-        await new PromotionActivityRunner(this.bot).run(pending)
-        this.bot.logger.info(this.bot.isMobile, 'MORE-PROMOTIONS', 'Finished processing "More Promotions" items')
+        const ok = await new PromotionActivityRunner(this.bot).run(pending)
+        this.bot.logger.info(
+            this.bot.isMobile,
+            'MORE-PROMOTIONS',
+            `Finished processing "More Promotions" items | confirmed=${ok}`
+        )
+        return ok
     }
 
     private isActionable(promotion: BasePromotion): boolean {

@@ -8,14 +8,14 @@ export class DailyCheckIn extends BaseActivity {
 
     private oldBalance: number = this.bot.userData.currentPoints
 
-    public async doDailyCheckIn() {
+    public async doDailyCheckIn(): Promise<boolean> {
         if (!this.bot.accessToken) {
             this.bot.logger.warn(
                 this.bot.isMobile,
                 'DAILY-CHECK-IN',
                 'Skipping: App access token not available, this activity requires it!'
             )
-            return
+            return false
         }
 
         this.oldBalance = Number(this.bot.userData.currentPoints ?? 0)
@@ -54,12 +54,14 @@ export class DailyCheckIn extends BaseActivity {
                     `Completed Daily Check-In | type=103 | pointsGained=${this.gainedPoints} | currentBalance=${newBalance}`,
                     'green'
                 )
+                return true
             } else {
                 this.bot.logger.warn(
                     this.bot.isMobile,
                     'DAILY-CHECK-IN',
                     `Daily Check-In completed but no points gained | type=103 | pointsGained=0 | currentBalance=${newBalance}`
                 )
+                return false
             }
         } catch (error) {
             this.bot.logger.error(
@@ -67,6 +69,7 @@ export class DailyCheckIn extends BaseActivity {
                 'DAILY-CHECK-IN',
                 `Error during Daily Check-In | message=${error instanceof Error ? error.message : String(error)}`
             )
+            return false
         }
     }
 
