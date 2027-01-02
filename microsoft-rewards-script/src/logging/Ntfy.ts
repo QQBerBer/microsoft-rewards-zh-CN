@@ -4,6 +4,7 @@ import PQueue from 'p-queue'
 import type { WebhookNtfyConfig } from '../interface/Config'
 import type { LogLevel } from './Logger'
 import { flushQueue } from './Queue'
+import { assertSafeResolvedWebhookUrl } from '../util/OutboundSafety'
 
 const ntfyQueue = new PQueue({
     interval: 1000,
@@ -34,6 +35,11 @@ export async function sendNtfy(config: WebhookNtfyConfig, content: string, level
     if (config.token) headers['Authorization'] = `Bearer ${config.token}`
 
     const url = config.topic ? `${config.url}/${config.topic}` : config.url
+    try {
+        await assertSafeResolvedWebhookUrl(url)
+    } catch {
+        return
+    }
 
     const request: HttpRequestConfig = {
         method: 'POST',

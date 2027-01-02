@@ -4,15 +4,20 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: 安装 Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
@@ -22,8 +27,16 @@ jobs:
         working-directory: microsoft-rewards-script
         run: npm ci
 
-      - name: 编译并运行测试（pretest 自动构建）
+      - name: 依赖漏洞审计（生产依赖，高危阻塞）
         working-directory: microsoft-rewards-script
+        run: npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
+
+      - name: 编译并运行脚本测试（pretest 自动构建）
+        working-directory: microsoft-rewards-script
+        run: npm test
+
+      - name: 运行面板测试
+        working-directory: rewards-dashboard/rewards-dashboard
         run: npm test
 
       - name: 检查控制接口与面板语法
@@ -32,3 +45,19 @@ jobs:
           node --check microsoft-rewards-script/scripts/api/lib.js
           node --check microsoft-rewards-script/scripts/api/processManager.js
           node --check rewards-dashboard/rewards-dashboard/server.js
+          for f in rewards-dashboard/rewards-dashboard/lib/*.js; do node --check "$f"; done
+
+  build-images:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: 构建面板镜像
+        run: docker build -t rewards-dashboard:ci ./rewards-dashboard/rewards-dashboard
+
+      - name: 构建脚本镜像
+        run: docker build -t microsoft-rewards-script:ci ./microsoft-rewards-script

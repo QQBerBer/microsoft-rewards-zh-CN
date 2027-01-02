@@ -114,9 +114,9 @@ export default class Activities {
         return await urlReward.doAppReward(promotion)
     }
 
-    doReadToEarn = async (expectedPoints?: number): Promise<boolean> => {
+    doReadToEarn = async (expectedPoints?: number, offerId?: string | null): Promise<boolean> => {
         const readToEarn = new ReadToEarn(this.bot)
-        return await readToEarn.doReadToEarn(expectedPoints)
+        return await readToEarn.doReadToEarn(expectedPoints, offerId)
     }
 
     doDailyCheckIn = async (expectedPoints?: number): Promise<boolean> => {

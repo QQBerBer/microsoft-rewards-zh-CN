@@ -8,9 +8,36 @@ SCRIPT_DIR="/usr/src/microsoft-rewards-script"
 
 # 1. Timezone: default to UTC if not provided
 : "${TZ:=UTC}"
+case "$TZ" in
+  *[!A-Za-z0-9_+/-]*|/*|*/|*..*)
+    echo "ERROR: Invalid TZ value: $TZ" >&2
+    exit 1
+    ;;
+esac
+if [ ! -f "/usr/share/zoneinfo/$TZ" ]; then
+  echo "ERROR: Unknown TZ value (zoneinfo file not found): $TZ" >&2
+  exit 1
+fi
 ln -snf "/usr/share/zoneinfo/$TZ" /etc/localtime
 echo "$TZ" > /etc/timezone
 dpkg-reconfigure -f noninteractive tzdata
+
+validate_cron() {
+  local expr="$1"
+  read -r -a cron_fields <<< "$expr"
+  if [ "${#cron_fields[@]}" -ne 5 ]; then
+    echo "ERROR: CRON_SCHEDULE must contain exactly 5 fields: $expr" >&2
+    return 1
+  fi
+  local field
+  for field in "${cron_fields[@]}"; do
+    if [[ ! "$field" =~ ^[0-9*/,.-]+$ ]]; then
+      echo "ERROR: Invalid CRON_SCHEDULE field '$field' in: $expr" >&2
+      return 1
+    fi
+  done
+  return 0
+}
 
 # 2. Validate CRON_SCHEDULE (not required in API mode)
 if [ "${API_MODE:-false}" != "true" ]; then
@@ -20,6 +47,9 @@ if [ "${API_MODE:-false}" != "true" ]; then
     echo "       To run the API server instead, set API_MODE=true." >&2
     exit 1
   fi
+fi
+if [ -n "${CRON_SCHEDULE:-}" ]; then
+  validate_cron "$CRON_SCHEDULE" || exit 1
 fi
 
 mapfile -t account_indexes < <(

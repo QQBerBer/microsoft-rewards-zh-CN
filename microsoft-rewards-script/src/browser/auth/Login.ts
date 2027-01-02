@@ -44,6 +44,19 @@ type SignInMethodOption = {
 
 type SignInMethodType = 'PASSWORD' | 'AUTHENTICATOR' | 'EMAIL' | 'PASSKEY' | 'TOTP' | 'UNKNOWN'
 
+export type LoginError = Error & { needsManualAction?: boolean }
+
+const MANUAL_ACTION_STATES = new Set<LoginState>(['ACCOUNT_LOCKED', 'ERROR_ALERT', 'PASSKEY_ERROR', 'UNKNOWN'])
+const MANUAL_ACTION_PATTERN = /captcha|verify you are human|unusual activity|temporarily blocked|account has been locked|challenge required/i
+
+function makeLoginError(message: string, state?: LoginState): LoginError {
+    const error: LoginError = new Error(message)
+    if ((state && MANUAL_ACTION_STATES.has(state)) || MANUAL_ACTION_PATTERN.test(message)) {
+        error.needsManualAction = true
+    }
+    return error
+}
+
 export class Login {
     emailLogin: EmailLogin
     passwordlessLogin: PasswordlessLogin
@@ -156,7 +169,7 @@ export class Login {
 
                 const shouldContinue = await this.handleState(state, page, account)
                 if (!shouldContinue) {
-                    throw new Error(`Login failed or aborted at state: ${state}`)
+                    throw makeLoginError(`Login failed or aborted at state: ${state}`, state)
                 }
 
                 await this.bot.utils.wait(1000)
@@ -463,14 +476,14 @@ export class Login {
             case 'ACCOUNT_LOCKED': {
                 const msg = 'This account has been locked! Remove from config and restart!'
                 this.bot.logger.error(this.bot.isMobile, 'LOGIN', msg)
-                throw new Error(msg)
+                throw makeLoginError(msg, 'ACCOUNT_LOCKED')
             }
 
             case 'ERROR_ALERT': {
                 const alertEl = page.locator(this.selectors.errorAlert)
                 const errorMsg = await alertEl.innerText().catch(() => 'Unknown Error')
                 this.bot.logger.error(this.bot.isMobile, 'LOGIN', `Account error: ${errorMsg}`)
-                throw new Error(`Microsoft login error: ${errorMsg}`)
+                throw makeLoginError(`Microsoft login error: ${errorMsg}`, 'ERROR_ALERT')
             }
 
             case 'LOGGED_IN':

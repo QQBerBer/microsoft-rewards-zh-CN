@@ -6,7 +6,7 @@ import { BaseActivity } from '../BaseActivity'
 import { isReadToEarnConfirmed } from '../../../util/ActivityConfirmation'
 
 export class ReadToEarn extends BaseActivity {
-    public async doReadToEarn(expectedPoints?: number): Promise<boolean> {
+    public async doReadToEarn(expectedPoints?: number, offerId?: string | null): Promise<boolean> {
         if (!this.bot.accessToken) {
             this.bot.logger.warn(
                 this.bot.isMobile,
@@ -24,6 +24,15 @@ export class ReadToEarn extends BaseActivity {
                 'green'
             )
             return true
+        }
+
+        if (!offerId) {
+            this.bot.logger.warn(
+                this.bot.isMobile,
+                'READ-TO-EARN',
+                `Skipping: no Read to Earn offer found for geo=${this.bot.userData.geoLocale}; refusing to submit the hard-coded US offer id.`
+            )
+            return false
         }
 
         const targetPoints = expectedPoints !== undefined && expectedPoints > 0 ? expectedPoints : null
@@ -45,7 +54,7 @@ export class ReadToEarn extends BaseActivity {
                 id: '1',
                 type: 101,
                 attributes: {
-                    offerid: 'ENUS_readarticle3_30points'
+                    offerid: offerId
                 },
                 country: this.bot.userData.geoLocale
             }

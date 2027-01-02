@@ -8,6 +8,7 @@ export interface BrowserEarnablePoints {
 
 export interface AppEarnablePoints {
     readToEarn: number
+    readToEarnOfferId?: string | null
     checkIn: number
     totalEarnablePoints: number
 }

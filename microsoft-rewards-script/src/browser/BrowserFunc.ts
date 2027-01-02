@@ -197,7 +197,7 @@ export default class BrowserFunc {
 
     async getAppEarnablePoints(): Promise<AppEarnablePoints> {
         try {
-            const eligibleOffers = ['ENUS_readarticle3_30points', 'Gamification_Sapphire_DailyCheckIn']
+            const eligibleOffers = ['Gamification_Sapphire_DailyCheckIn']
 
             const request: HttpRequestConfig = {
                 url: URLs.platform.me('SAAndroid'),
@@ -212,11 +212,15 @@ export default class BrowserFunc {
 
             const response = await this.bot.http.request<AppUserData>(request)
             const userData: AppUserData = response.data
-            const eligibleActivities = userData.response.promotions.filter(x =>
-                eligibleOffers.includes(x.attributes.offerid ?? '')
-            )
+            const eligibleActivities = userData.response.promotions.filter(x => {
+                const attrs = x.attributes ?? {}
+                // Read to Earn 的 offerid 带地区前缀（例如 ENUS_、CNZH_），按活动类型识别而不是写死美区 ID。
+                if (attrs.type === 'msnreadearn') return true
+                return eligibleOffers.includes(attrs.offerid ?? '')
+            })
 
             let readToEarn = 0
+            let readToEarnOfferId: string | null = null
             let checkIn = 0
 
             for (const item of eligibleActivities) {
@@ -226,6 +230,7 @@ export default class BrowserFunc {
                     const pointMax = parseInt(attrs.pointmax ?? '0')
                     const pointProgress = parseInt(attrs.pointprogress ?? '0')
                     readToEarn = Math.max(0, pointMax - pointProgress)
+                    readToEarnOfferId = attrs.offerid ?? null
                 } else if (attrs.type === 'checkin') {
                     const progress = parseInt(attrs.progress ?? '0')
                     const checkInDay = progress % 7
@@ -242,6 +247,7 @@ export default class BrowserFunc {
 
             return {
                 readToEarn,
+                readToEarnOfferId,
                 checkIn,
                 totalEarnablePoints
             }

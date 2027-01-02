@@ -59,12 +59,24 @@ interface AccountStats {
     skipped?: boolean
     skippedReason?: string
     error?: string
+    appLineFailed?: boolean
 }
 
 interface AccountRunResult {
     initialPoints: number
     collectedPoints: number
     skippedForBotWarning?: boolean
+    appLineFailed?: boolean
+}
+
+function isManualActionError(error: unknown): boolean {
+    if (error && typeof error === 'object' && (error as { needsManualAction?: boolean }).needsManualAction === true) {
+        return true
+    }
+    const message = error instanceof Error ? error.message : String(error)
+    return /captcha|verify you are human|unusual activity|temporarily blocked|account has been locked|Login failed or aborted at state: (ACCOUNT_LOCKED|ERROR_ALERT|PASSKEY_ERROR|UNKNOWN)/i.test(
+        message
+    )
 }
 
 const executionContext = new AsyncLocalStorage<ExecutionContext>()
@@ -317,6 +329,7 @@ export class MicrosoftRewardsBot {
             'RUN-START',
             `Starting Microsoft Rewards Script | v${pkg.version} | Accounts: ${totalAccounts} | Clusters: ${this.config.clusters}`
         )
+        this.warnSharedOutboundIp()
 
         if (this.config.clusters > 1) {
             if (cluster.isPrimary) {
@@ -327,6 +340,41 @@ export class MicrosoftRewardsBot {
         } else {
             await this.runTasks(this.accounts, runStartTime)
         }
+    }
+
+    private warnSharedOutboundIp(): void {
+        if (this.accounts.length < 2) return
+        const groups = new Map<string, number>()
+        for (const account of this.accounts) {
+            const proxy = account.proxy
+            const hasProxy = Boolean(proxy && proxy.url && proxy.url.trim())
+            const key = hasProxy
+                ? `${proxy.proxyHttp ? 'http' : 'https'}://${proxy.url.trim()}:${proxy.port}`
+                : 'direct(no proxy)'
+            groups.set(key, (groups.get(key) || 0) + 1)
+        }
+        const shared = [...groups.entries()].filter(([, count]) => count > 1)
+        if (shared.length === 0) return
+        const detail = shared.map(([key, count]) => `${key === 'direct(no proxy)' ? '直连（未配置代理）' : key} × ${count}`).join('；')
+        this.logger.warn(
+            'main',
+            'MULTI-ACCOUNT-IP',
+            `检测到多个账号共用同一出口 IP：${detail}。同一 IP 并行运行多个 Rewards 账号可能增加账号关联风险；建议为每个账号配置独立代理或错开运行时间。这只是风险提示，不构成防封保证。`
+        )
+    }
+
+    private logAppLineSummary(stats: AccountStats[]): number {
+        const failed = stats.filter(s => s.appLineFailed)
+        if (failed.length > 0) {
+            this.logger.warn(
+                'main',
+                'APP-LINE',
+                `App 活动线本轮失败或不完整：${failed.length}/${stats.length} 个账号（${failed
+                    .map(s => s.email)
+                    .join(', ')}）。签到 / App 推广 / Read to Earn 可能被整线跳过，请检查 token 或 App Dashboard 接口。`
+            )
+        }
+        return failed.length
     }
 
     private async runMaster(runStartTime: number): Promise<void> {
@@ -396,17 +444,23 @@ export class MicrosoftRewardsBot {
                 const totalInitialPoints = allAccountStats.reduce((sum, s) => sum + s.initialPoints, 0)
                 const totalFinalPoints = allAccountStats.reduce((sum, s) => sum + s.finalPoints, 0)
                 const totalDurationMinutes = ((Date.now() - runStartTime) / 1000 / 60).toFixed(1)
+                const appFailedCount = this.logAppLineSummary(allAccountStats)
 
                 this.logger.info(
                     'main',
                     'RUN-END',
-                    `Completed all accounts | accountsProcessed=${allAccountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes} | skipped=${allAccountStats.filter(s => s.skipped).length}`,
+                    `Completed all accounts | accountsProcessed=${allAccountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes} | skipped=${allAccountStats.filter(s => s.skipped).length} | appFailed=${appFailedCount}`,
                     'green'
                 )
 
                 await flushAllWebhooks()
 
-                const hasWarningSkip = allAccountStats.some(s => s.skippedReason === 'bot-warning' || s.skippedReason === 'bot-warning-cooldown')
+                const hasWarningSkip = allAccountStats.some(
+                    s =>
+                        s.skippedReason === 'bot-warning' ||
+                        s.skippedReason === 'bot-warning-cooldown' ||
+                        s.skippedReason === 'manual-action'
+                )
                 process.exit(hadWorkerFailure || hasWarningSkip ? 1 : 0)
             }
         }
@@ -557,12 +611,19 @@ export class MicrosoftRewardsBot {
                 }
                 this.ledger.recordRun(accountEmail, ledgerDate, { source: triggerSource, forced: forceRerun })
 
+                let manualActionMessage: string | null = null
                 const result: AccountRunResult | undefined = await this.Main(account).catch(error => {
-                    void this.logger.error(
-                        true,
-                        'FLOW',
-                        `Mobile flow failed for ${accountEmail}: ${error instanceof Error ? error.message : String(error)}`
-                    )
+                    const message = error instanceof Error ? error.message : String(error)
+                    if (isManualActionError(error)) {
+                        manualActionMessage = message
+                        this.logger.warn(
+                            'main',
+                            'ACCOUNT-MANUAL-ACTION',
+                            `Skipped account: ${accountEmail} | reason=manual-action | 登录需要人工处理（验证码、账号锁定或异常验证），本轮不会自动重试：${message}`
+                        )
+                    } else {
+                        void this.logger.error(true, 'FLOW', `Mobile flow failed for ${accountEmail}: ${message}`)
+                    }
                     return undefined
                 })
 
@@ -598,7 +659,8 @@ export class MicrosoftRewardsBot {
                             finalPoints: accountFinalPoints,
                             collectedPoints: collectedPoints,
                             duration: parseFloat(durationSeconds),
-                            success: true
+                            success: true,
+                            appLineFailed: result.appLineFailed === true
                         })
 
                         this.logger.info(
@@ -608,6 +670,20 @@ export class MicrosoftRewardsBot {
                             'green'
                         )
                     }
+                } else if (manualActionMessage) {
+                    const manualError = `Manual action required: ${manualActionMessage}`
+                    this.logger.warn('main', 'ACCOUNT-ERROR', `${accountEmail}: ${manualError}`)
+                    accountStats.push({
+                        email: accountEmail,
+                        initialPoints: 0,
+                        finalPoints: 0,
+                        collectedPoints: 0,
+                        duration: parseFloat(durationSeconds),
+                        success: false,
+                        skipped: true,
+                        skippedReason: 'manual-action',
+                        error: manualError
+                    })
                 } else {
                     accountStats.push({
                         email: accountEmail,
@@ -644,16 +720,22 @@ export class MicrosoftRewardsBot {
             const totalInitialPoints = accountStats.reduce((sum, s) => sum + s.initialPoints, 0)
             const totalFinalPoints = accountStats.reduce((sum, s) => sum + s.finalPoints, 0)
             const totalDurationMinutes = ((Date.now() - runStartTime) / 1000 / 60).toFixed(1)
+            const appFailedCount = this.logAppLineSummary(accountStats)
 
             this.logger.info(
                 'main',
                 'RUN-END',
-                `Completed all accounts | accountsProcessed=${accountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes} | skipped=${accountStats.filter(s => s.skipped).length}`,
+                `Completed all accounts | accountsProcessed=${accountStats.length} | pointsGained=${totalCollectedPoints} | previousBalance=${totalInitialPoints} | currentBalance=${totalFinalPoints} | runtimeMinutes=${totalDurationMinutes} | skipped=${accountStats.filter(s => s.skipped).length} | appFailed=${appFailedCount}`,
                 'green'
             )
 
             await flushAllWebhooks()
-            const hasWarningSkip = accountStats.some(s => s.skippedReason === 'bot-warning' || s.skippedReason === 'bot-warning-cooldown')
+            const hasWarningSkip = accountStats.some(
+                s =>
+                    s.skippedReason === 'bot-warning' ||
+                    s.skippedReason === 'bot-warning-cooldown' ||
+                    s.skippedReason === 'manual-action'
+            )
             process.exit(hasWarningSkip ? 2 : 0)
         }
 
@@ -734,6 +816,11 @@ export class MicrosoftRewardsBot {
 
         let mobileSession: BrowserSession | null = null
         let desktopSession: BrowserSession | null = null
+        const appLine = { failed: false, reason: '' }
+        const markAppLineFailed = (reason: string): void => {
+            appLine.failed = true
+            if (!appLine.reason) appLine.reason = reason
+        }
         const edgeBrowsingController = new AbortController()
         let edgeBrowsingTask: Promise<void> | null = null
         let edgeBrowsingFinished = false
@@ -780,7 +867,11 @@ export class MicrosoftRewardsBot {
                             `Failed to get mobile access token: ${error instanceof Error ? error.message : String(error)}`
                         )
                         this.accessToken = ''
+                        if (needsAppActivities) markAppLineFailed('access-token-failed')
                     }
+                }
+                if (needsAppActivities && needsAppAccessToken && !this.accessToken) {
+                    markAppLineFailed('access-token-unavailable')
                 }
 
                 await this.browser.func.checkpointActiveSession('LOGIN-CHECKPOINT')
@@ -871,6 +962,7 @@ export class MicrosoftRewardsBot {
                             `App dashboard unavailable - app activities will be skipped this run | message=${error instanceof Error ? error.message : String(error)}`
                         )
                         this.accessToken = ''
+                        markAppLineFailed('app-dashboard-unavailable')
                     }
                 }
 
@@ -892,10 +984,14 @@ export class MicrosoftRewardsBot {
                         )
                         this.accessToken = ''
                         appData = null
+                        markAppLineFailed('app-earnable-lookup-failed')
                     }
                 }
 
                 const appAvailable = Boolean(this.accessToken && appData)
+                if (needsAppActivities && !appAvailable) {
+                    markAppLineFailed(this.accessToken ? 'app-dashboard-unavailable' : 'access-token-unavailable')
+                }
 
                 this.logger.info(
                     'main',
@@ -1009,7 +1105,10 @@ export class MicrosoftRewardsBot {
                         markIfConfirmed('appPromotions', await this.activities.doAppPromotions(appData))
                     }
                     if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
-                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn(appEarnable?.readToEarn))
+                        markIfConfirmed(
+                            'readToEarn',
+                            await this.activities.doReadToEarn(appEarnable?.readToEarn, appEarnable?.readToEarnOfferId)
+                        )
                     }
 
                     if (doMobileSearch) {
@@ -1053,7 +1152,10 @@ export class MicrosoftRewardsBot {
                         markIfConfirmed('appPromotions', await this.activities.doAppPromotions(appData))
                     }
                     if (appAvailable && this.config.workers.doReadToEarn && !done('readToEarn')) {
-                        markIfConfirmed('readToEarn', await this.activities.doReadToEarn(appEarnable?.readToEarn))
+                        markIfConfirmed(
+                            'readToEarn',
+                            await this.activities.doReadToEarn(appEarnable?.readToEarn, appEarnable?.readToEarnOfferId)
+                        )
                     }
                     if (pendingPunchMobile) {
                         markIfConfirmed('punchCardsMobile', await this.activities.doPunchCardsMobile(data))
@@ -1267,9 +1369,27 @@ export class MicrosoftRewardsBot {
                     `Points collected | pointsGained=${collectedPoints} | currentBalance=${finalPoints} | account=${accountEmail}`
                 )
 
+                if (needsAppActivities) {
+                    const appLineSummary = `account=${accountEmail} | status=${appLine.failed ? 'FAILED' : 'OK'}${
+                        appLine.reason ? ` | reason=${appLine.reason}` : ''
+                    } | token=${this.accessToken ? 'ok' : 'missing'} | dashboard=${appData ? 'ok' : 'missing'} | earnable=${
+                        appEarnable ? 'ok' : 'missing'
+                    }`
+                    if (appLine.failed) {
+                        this.logger.warn(
+                            'main',
+                            'APP-LINE',
+                            `App activities skipped or incomplete this run | ${appLineSummary}`
+                        )
+                    } else {
+                        this.logger.info('main', 'APP-LINE', `App activities available | ${appLineSummary}`)
+                    }
+                }
+
                 return {
                     initialPoints,
-                    collectedPoints: collectedPoints || 0
+                    collectedPoints: collectedPoints || 0,
+                    appLineFailed: needsAppActivities && appLine.failed
                 }
             })
         } finally {

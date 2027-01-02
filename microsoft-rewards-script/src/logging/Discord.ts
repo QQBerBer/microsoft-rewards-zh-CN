@@ -3,6 +3,7 @@ import type { HttpRequestConfig } from '../util/Http'
 import PQueue from 'p-queue'
 import type { LogLevel } from './Logger'
 import { flushQueue } from './Queue'
+import { assertSafeResolvedWebhookUrl } from '../util/OutboundSafety'
 
 const DISCORD_LIMIT = 2000
 
@@ -31,6 +32,11 @@ const LEVEL_COLOR: Record<LogLevel, number> = {
 
 export async function sendDiscord(discordUrl: string, content: string, level: LogLevel): Promise<void> {
     if (!discordUrl) return
+    try {
+        await assertSafeResolvedWebhookUrl(discordUrl)
+    } catch {
+        return
+    }
 
     const request: HttpRequestConfig = {
         method: 'POST',

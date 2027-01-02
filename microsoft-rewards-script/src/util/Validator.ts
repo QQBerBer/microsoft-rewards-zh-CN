@@ -7,6 +7,7 @@ import { Config } from '../interface/Config'
 import { Account } from '../interface/Account'
 import { normalizeCountry, normalizeLanguageTag } from './Locale'
 import { parseBrowserProxyUrl } from './Proxy'
+import { assertSafeOutboundUrlString } from './OutboundSafety'
 
 const NumberOrString = z.union([z.number(), z.string()])
 
@@ -73,17 +74,29 @@ const AccountCountrySchema = z
         'Expected "auto" or a two-letter country code'
     )
 
+const WebhookUrlSchema = z
+    .string()
+    .refine(value => {
+        if (!value.trim()) return true
+        try {
+            assertSafeOutboundUrlString(value.trim())
+            return true
+        } catch {
+            return false
+        }
+    }, 'Webhook URL must be http(s) and must not target metadata or link-local addresses')
+
 const WebhookSchema = z.object({
     discord: z
         .object({
             enabled: z.boolean(),
-            url: z.string()
+            url: WebhookUrlSchema
         })
         .optional(),
     ntfy: z
         .object({
             enabled: z.boolean().optional(),
-            url: z.string(),
+            url: WebhookUrlSchema,
             topic: z.string().optional(),
             token: z.string().optional(),
             title: z.string().optional(),
