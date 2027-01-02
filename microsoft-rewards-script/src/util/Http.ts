@@ -16,6 +16,7 @@ export interface HttpRequestConfig {
     timeout?: number
     responseType?: 'json' | 'text'
     retries?: number
+    redirect?: 'follow' | 'manual' | 'error'
 }
 
 export interface HttpResponse<T = unknown> {
@@ -83,6 +84,7 @@ function toInit(config: HttpRequestConfig): { url: string; init: ImpitRequestIni
         body,
         timeout: config.timeout ?? DEFAULT_TIMEOUT
     }
+    if (config.redirect) init.redirect = config.redirect
 
     return { url, init }
 }
@@ -150,13 +152,15 @@ async function send<T>(
             throw error
         } catch (error) {
             const status = (error as { status?: number })?.status ?? responseStatus
+            const isRedirect = typeof status === 'number' && status >= 300 && status < 400
             const permanentClientError =
-                typeof status === 'number' &&
-                status >= 400 &&
-                status < 500 &&
-                status !== 408 &&
-                status !== 425 &&
-                status !== 429
+                isRedirect ||
+                (typeof status === 'number' &&
+                    status >= 400 &&
+                    status < 500 &&
+                    status !== 408 &&
+                    status !== 425 &&
+                    status !== 429)
 
             if (permanentClientError || attempt >= maxRetries) throw error
 

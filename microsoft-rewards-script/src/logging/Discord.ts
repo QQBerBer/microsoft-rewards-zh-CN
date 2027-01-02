@@ -46,15 +46,17 @@ export async function sendDiscord(discordUrl: string, content: string, level: Lo
             embeds: [{ description: truncate(content), color: LEVEL_COLOR[level] ?? LEVEL_COLOR.info }],
             allowed_mentions: { parse: [] }
         },
-        timeout: 10000
+        timeout: 10000,
+        redirect: 'manual'
     }
 
     await discordQueue.add(async () => {
         try {
             await httpRequest(request)
         } catch (err) {
-            const status = (err as { response?: { status?: number } })?.response?.status
-            if (status === 429) return
+            const status = (err as { response?: { status?: number }; status?: number })?.response?.status ??
+                (err as { status?: number })?.status
+            console.warn(`[webhook] Discord 通知发送失败（已重试 3 次）| status=${status ?? 'network-error'}`)
         }
     })
 }

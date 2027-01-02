@@ -46,15 +46,17 @@ export async function sendNtfy(config: WebhookNtfyConfig, content: string, level
         url: url,
         headers,
         data: content,
-        timeout: 10000
+        timeout: 10000,
+        redirect: 'manual'
     }
 
     await ntfyQueue.add(async () => {
         try {
             await httpRequest(request)
         } catch (err) {
-            const status = (err as { response?: { status?: number } })?.response?.status
-            if (status === 429) return
+            const status = (err as { response?: { status?: number }; status?: number })?.response?.status ??
+                (err as { status?: number })?.status
+            console.warn(`[webhook] ntfy 通知发送失败（已重试 3 次）| status=${status ?? 'network-error'}`)
         }
     })
 }

@@ -212,10 +212,11 @@ curl -X POST "http://127.0.0.1:3010/bot-warnings/账号邮箱/clear" \
 - 面板默认只监听 `127.0.0.1`（直接 `npm start` 时默认 `HOST=127.0.0.1`；Docker 部署默认只把宿主机 `127.0.0.1:8890` 映射进去）。局域网或公网访问必须显式开启：设置 `DASHBOARD_BIND_IP=0.0.0.0` 并同时设置 `DASHBOARD_USERNAME` 和 `DASHBOARD_PASSWORD`；Docker 里开放非回环地址却没设登录时面板会拒绝启动，不再只是打印警告。`sample-stack-compose.yaml` 的端口映射和容器环境变量使用同一个 `DASHBOARD_BIND_IP`，不会出现只改一处的情况。
 - 同一 Docker 网络里的其他容器、或宿主机上的反向代理，可以绕过宿主机端口绑定直接访问面板容器的 8890 端口；这类部署必须自己给面板设置登录用户名和密码，并限制同网络容器/反代访问。如果反向代理对外终止 HTTPS，反代到面板这一段通常是明文 HTTP（Basic 登录凭据和令牌都会明文经过这一段），请让反代和面板在同一台机器或可信内网内通信，不要跨不可信网络。
 - 面板的三个敏感权限（改配置、改定时、看密钥明文）默认关闭；配置接口的脱敏改成了白名单式（默认拒绝），只有明确列出的非敏感字段才会明文返回，以后新增的未知字段会默认打码。
-- 面板登录（基础认证）默认有失败限速：同一来源 10 分钟内连续失败 5 次会临时锁定 15 分钟并返回 429；所有响应带 CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 和 `Permissions-Policy` 等安全头；主题文件路径只允许合法的 `*Theme.ts` 文件名并做真实路径校验。面板保存的控制接口地址和各 Webhook 地址都会拦截云元数据/链路本地地址（如 `169.254.169.254`、`100.100.100.200`、`metadata.google.internal`、`fd00:ec2::254`），本机、Docker 服务名和常规私网控制接口地址仍然允许。登录限速只能拖慢在线爆破，开放局域网或反代时仍必须使用强密码并在反代强制 HTTPS。
+- 面板登录（基础认证）默认有失败限速：同一来源（只认 TCP 连接来源 IP，不信任可伪造的转发头）10 分钟内连续失败 5 次会临时锁定 15 分钟并返回 429 + `Retry-After`；锁定期间**正确密码也会被拒绝**，而且经反向代理或 NAT 后多个访问者共用同一来源 IP，一人连续输错五次会让所有人一起锁 15 分钟。建议在反向代理层另做访问控制/限速；重启面板会清空内存中的失败记录，分布式慢速爆破也不在它的防护范围内。所有响应带 CSP、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer` 和 `Permissions-Policy` 等安全头；图标样式与字体已本地化到 `public/vendor/phosphor/`，CSP 现在只允许本站资源（样式仍允许内联样式属性）。`frame-ancestors 'none'` 会阻止把面板嵌进 Home Assistant 等第三方页面，需要嵌入请单独部署一层受控代理并自行评估风险。主题文件路径只允许合法的 `*Theme.ts` 文件名并做真实路径校验。
+- 出站地址拦截：面板保存的控制接口地址和实际请求前都会拦截云元数据/链路本地地址（如 `169.254.169.254`、`100.100.100.200`、`metadata.google.internal`、`fd00:ec2::254`），解析校验后会把解析到的 IP 固定给本次连接，避免校验后 DNS 被换成元数据地址；客户端不跟随 HTTP 重定向（收到 3xx 直接报错），本机、Docker 服务名和常规私网控制接口地址仍然允许。脚本的 Discord/ntfy/Telegram Webhook 同样做地址拦截，发送时禁止跟随重定向，失败会重试 3 次，最终失败只打印状态码不泄露 Webhook 凭据。
 - 面板导出的单服务器数据库快照（`POST /api/connections/:id/export`）文件权限为 0600，但包含该连接的访问令牌，按密码级别保管，不要上传或分享。
 - 脚本控制接口默认只绑定本机 `127.0.0.1:3010`，别暴露到公网。没设置 `API_TOKEN` 或 `API_TOKEN` 过短/是弱口令时，接口拒绝监听任何非回环地址（启动即退出）；`API_CORS_ORIGIN` 默认留空，不向其他网站开放跨域调用。需要临时强制整天重跑或手动解除 Bot 警告冷却，请通过本机带令牌的接口操作，操作都会写入 `sessions/run-ledger.json` 的审计记录。回环地址且没设置令牌时，本机其他进程也能调用接口，只适合可信的单人电脑。
-- 从旧版本升级：旧模板里 `API_ALLOW_*` 默认是 `true`、面板端口是 `0.0.0.0:8890`、面板无登录。新模板已改为默认关闭/仅本机；已存在的 `.env` 不会被静默改动，控制接口启动时如果发现 `API_ALLOW_*` 仍为 `true` 会打印 WARN 提醒（同时写入面板「日志」页的控制器日志），请核对一遍并按需显式开启。旧 compose 里全网卡且无登录的面板升级后会拒绝启动，请把绑定改回 `127.0.0.1` 或设置面板登录；`API_CORS_ORIGIN=*` 建议删掉或改成具体来源。容器启动脚本现在会校验 `TZ` 必须是系统存在的时区、`CRON_SCHEDULE` 必须是合法的 5 段表达式，非法值直接报错退出。CI 已把 GitHub Actions 钉到提交哈希、最小权限、运行生产依赖 `npm audit` 与两仓测试并构建两个镜像；本地依赖已修复到 0 个已知生产依赖漏洞（仍建议定期复查）。
+- 从旧版本升级：旧模板里 `API_ALLOW_*` 默认是 `true`、面板端口是 `0.0.0.0:8890`、面板无登录。新模板已改为默认关闭/仅本机；已存在的 `.env` 不会被静默改动，控制接口启动时如果发现 `API_ALLOW_*` 仍为 `true` 会打印 WARN 提醒（同时写入面板「日志」页的控制器日志），请核对一遍并按需显式开启。旧 compose 里全网卡且无登录的面板升级后会拒绝启动，请把绑定改回 `127.0.0.1` 或设置面板登录；`API_CORS_ORIGIN=*` 建议删掉或改成具体来源。容器启动脚本现在会校验 `TZ` 必须是系统存在的时区、`CRON_SCHEDULE` 必须是合法的 5 段表达式，非法值直接报错退出——升级前先核对 `.env`，存量部署里写错的时区或 cron 会导致容器起不来。面板镜像改为以 `node` 用户（UID 1000）运行；Linux 上旧的 `./data` 若由 root 创建，升级后可能报数据库只读/无法写入，请先执行 `sudo chown -R 1000:1000 ./data` 再启动（Windows Docker Desktop 一般不需要）。基础镜像已固定到 Node 24 slim 的 digest，GitHub Actions 已全部钉到提交哈希；合并仓与独立面板仓各自 CI 会运行 `scripts/check-dashboard-source.js` 校验 `SOURCE_MANIFEST.json`，防止两仓面板源码漂移。依赖审计覆盖全部依赖并拦截中危及以上，当前为 0 个已知漏洞（仍建议定期复查）。
 
 ## 致谢
 
@@ -223,3 +224,9 @@ curl -X POST "http://127.0.0.1:3010/bot-warnings/账号邮箱/clear" \
 - 面板原项目 [mgrimace/rewards-dashboard](https://github.com/mgrimace/rewards-dashboard)，MIT
 
 版权归各自原作者，遵循相同许可。面板单独的仓库在 [rewards-dashboard-zh-CN](https://github.com/QQBerBer/rewards-dashboard-zh-CN)。
+
+## 许可证
+
+- 根目录 `LICENSE` 为 GPL-3.0-or-later，适用于本合并仓库整体及 `microsoft-rewards-script/` 目录。
+- `rewards-dashboard/` 目录沿用上游 MIT 许可，详见 `rewards-dashboard/LICENSE`。
+- 图标字体 `public/vendor/phosphor/` 来自 Phosphor Icons，MIT 许可，许可证见该目录 `LICENSE`。

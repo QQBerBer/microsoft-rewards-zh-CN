@@ -44,16 +44,17 @@ export async function sendTelegram(config: WebhookTelegramConfig, content: strin
             parse_mode: 'MarkdownV2',
             disable_notification: level === 'debug'
         },
-        timeout: 10000
+        timeout: 10000,
+        redirect: 'manual'
     }
 
     await telegramQueue.add(async () => {
         try {
             await httpRequest(request)
         } catch (err) {
-            const status = (err as { response?: { status?: number } })?.response?.status
-
-            if (status === 429 || status === 401 || status === 403) return
+            const status = (err as { response?: { status?: number }; status?: number })?.response?.status ??
+                (err as { status?: number })?.status
+            console.warn(`[webhook] Telegram 通知发送失败（已重试 3 次）| status=${status ?? 'network-error'}`)
         }
     })
 }

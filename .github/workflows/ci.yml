@@ -27,9 +27,9 @@ jobs:
         working-directory: microsoft-rewards-script
         run: npm ci
 
-      - name: 依赖漏洞审计（生产依赖，高危阻塞）
+      - name: 依赖漏洞审计（全部依赖，中危阻塞）
         working-directory: microsoft-rewards-script
-        run: npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
+        run: npm audit --audit-level=moderate --registry=https://registry.npmjs.org
 
       - name: 编译并运行脚本测试（pretest 自动构建）
         working-directory: microsoft-rewards-script
@@ -38,6 +38,9 @@ jobs:
       - name: 运行面板测试
         working-directory: rewards-dashboard/rewards-dashboard
         run: npm test
+
+      - name: 校验面板源码清单（双仓防漂移）
+        run: node scripts/check-dashboard-source.js
 
       - name: 检查控制接口与面板语法
         run: |
